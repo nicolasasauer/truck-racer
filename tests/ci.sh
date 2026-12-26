@@ -28,6 +28,7 @@ sitzung() {  # sitzung <Name> [--funk]
 }
 
 timeout 300 "$GODOT" --headless --path . --import >"$OUT/import.txt" 2>&1; melde import "$OUT/import.txt" $?
+[ "$bad" -eq 0 ] || { echo "Projekt lädt nicht, weitere Prüfungen entfallen"; exit 1; }
 lauf ablauf tests/ablauf.gd
 lauf drift tests/drift.gd
 lauf kollision tests/kollision.gd
