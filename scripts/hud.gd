@@ -73,6 +73,7 @@ var res_star_n := -1
 var res_next: Button
 var lobby_camp: Button
 var lobby_scan: Button
+var lobby_bt: Label
 var lobby_bump: Button
 var lobby_back: Button
 var map_card: Control
@@ -285,7 +286,7 @@ func _build_panels() -> void:
 
 	v = _panel("duo", true)
 	_label(v, "Zu zweit", 56)
-	var info := _label(v, "Beide Geräte müssen im selben WLAN oder Hotspot sein, Handy und PC gemischt geht auch. Wer eröffnet, bestimmt Strecke und Kollision.", 27, CREAM, false)
+	var info := _label(v, "Per WLAN, Hotspot oder Bluetooth. Handy und PC gemischt geht nur über WLAN. Wer eröffnet, bestimmt Strecke und Kollision.", 27, CREAM, false)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(v, "Spiel eröffnen", func() -> void: host.emit(), true)
 	_button(v, "Spiel beitreten", func() -> void: search.emit())
@@ -296,6 +297,7 @@ func _build_panels() -> void:
 	lobby_t = _label(v, "", 48)
 	lobby_l = _label(v, "", 27, CREAM, false)
 	lobby_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lobby_bt = _label(v, "", 24, Color("9cc3e6"), false)
 	lobby_start = _button(v, "Rennen starten", func() -> void: start_race.emit(), true)
 	lobby_bump = _button(v, "Kollision: an", func() -> void: bump.emit(not bump_on))
 	lobby_camp = _button(v, "Kampagne zu zweit", func() -> void: campaign.emit())
@@ -448,6 +450,10 @@ func show_brief(i: int, can_start: bool) -> void:
 	brief_go.visible = can_start
 	brief_back_b.visible = can_start
 	show_panel("brief")
+
+func show_bt(t: String) -> void:
+	lobby_bt.visible = t != "" and OS.has_feature("android")
+	lobby_bt.text = "Bluetooth: " + t
 
 func show_penalty(s: int) -> void:
 	reset_b.text = "Auf die Strecke +%d s" % s

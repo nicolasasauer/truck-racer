@@ -1,8 +1,8 @@
 class_name Net
 extends Node
-## Verbindung zweier Handys im selben WLAN oder Hotspot.
-## Das Spiel nutzt nur Godots MultiplayerPeer: Für Bluetooth wird später
-## ausschließlich _use_peer() mit einem Bluetooth-Peer gefüttert.
+## Verbindung zweier Geräte über WLAN/Hotspot (ENet) oder Bluetooth (BtPeer).
+## Der Gastgeber bietet beides gleichzeitig an, der Gast sucht über beides,
+## und was zuerst klappt, wird genommen. Danach merkt das Spiel keinen Unterschied.
 
 signal connected
 signal lost(for_good: bool)   # true = der andere hat bewusst getrennt
@@ -22,6 +22,14 @@ const HELLO := "HOLZLASTER?%d"      # mit Netzversion
 const REPLY := "HOLZLASTER!%d"
 
 var active := false
+var bt: Object = BtLink.new()
+var no_lan := false        # nur für Tests: WLAN stilllegen
+var bt_id := 0             # Kennung des Spiels, steht auch im QR-Code
+var over_bt := false       # aktuelle Verbindung läuft über Bluetooth
+var bt_note := ""          # Zustand für die Lobby
+var _bt_want := ""         # "host" oder "scan", solange Bluetooth gebraucht wird
+var _bt_asked := {}        # jede Nachfrage nur einmal je Spielstart
+var _bt_check := 0.0
 var last_ip := ""
 var _udp: PacketPeerUDP
 var _mode := ""
@@ -51,6 +59,10 @@ func _on_peer(id: int) -> void:
 	_retry_until = 0.0
 	_others.clear()
 	_stop_udp()
+	_bt_want = ""
+	over_bt = multiplayer.multiplayer_peer is BtPeer
+	if not over_bt:
+		bt.stop()
 	# Tote Verbindung nach höchstens 9 s erkennen statt nach einer halben Minute
 	var e := multiplayer.multiplayer_peer as ENetMultiplayerPeer
 	if e and e.get_peer(id):
@@ -62,7 +74,10 @@ func _on_lost() -> void:
 		return
 	active = false
 	if _mode == "host":   # Spiel bleibt offen, der andere kann jederzeit zurück
+		if over_bt and not _open_server():
+			_drop()
 		_listen()
+		_seek_bt("host")
 		lost.emit(_bye_seen)
 		return
 	_drop()
@@ -70,11 +85,17 @@ func _on_lost() -> void:
 		_retry_until = _now() + 40.0
 		_next_try = _now() + 0.5
 		_mode = "retry"
+		_seek_bt("scan")
 	lost.emit(_bye_seen)
 
 func _fail(m: String) -> void:
 	if _others.size() > 0:
 		join_any(_others)
+		return
+	if _mode == "join" and bt_id != 0 and _bt_want == "scan" and bt.ready() == BtLink.OK:
+		_drop()
+		_mode = "bt"
+		_until = _now() + 20.0
 		return
 	if _now() < _retry_until:
 		_drop()
@@ -120,13 +141,65 @@ static func local_ips() -> PackedStringArray:
 
 func host() -> void:
 	close()
-	var p := ENetMultiplayerPeer.new()
-	if p.create_server(PORT, 1) != OK:
+	if bt_id == 0:
+		bt_id = randi_range(1, 4095)
+	if not _open_server():
 		_fail("Spiel konnte nicht eröffnet werden.")
 		return
-	_use_peer(p)
 	_mode = "host"
 	_listen()
+	_seek_bt("host")
+
+func _open_server() -> bool:
+	var p := ENetMultiplayerPeer.new()
+	if p.create_server(PORT, 1) != OK:
+		return false
+	_use_peer(p)
+	return true
+
+## Bluetooth im Hintergrund mitlaufen lassen. Fehlt die Erlaubnis oder ist es aus,
+## wird einmal gefragt und dann gewartet, WLAN läuft derweil weiter.
+func _seek_bt(what: String) -> void:
+	_bt_want = what
+	_bt_check = 0.0
+	if bt.state() != BtLink.IDLE:
+		bt.stop()
+
+func _poll_bt(now: float) -> void:
+	if _bt_want == "" or active:
+		return
+	var st: int = bt.state()
+	if st == BtLink.CONNECTED:
+		var server := _bt_want == "host"
+		_bt_want = ""
+		_stop_udp()
+		if multiplayer.multiplayer_peer is ENetMultiplayerPeer:   # angefangene WLAN-Verbindung aufgeben
+			multiplayer.multiplayer_peer.close()
+		_mode = "host" if server else "join"
+		_until = now + 8.0
+		_others.clear()
+		_use_peer(BtPeer.new().setup(bt, server))
+		return
+	if now < _bt_check:
+		return
+	_bt_check = now + 0.7
+	if st == BtLink.WAITING or st == BtLink.CONNECTING:
+		if bt.info() == "version":
+			bt_note = "Spiel gefunden, aber mit anderer Version"
+		return
+	var r: int = bt.ready()
+	bt_note = ["bereit", "auf diesem Gerät nicht möglich", "Erlaubnis fehlt", "ausgeschaltet"][r]
+	if r == BtLink.OK:
+		if st == BtLink.LOST and bt.info() != "":
+			bt_note = bt.info()
+			_bt_check = now + 2.5
+		if _bt_want == "host":
+			bt.host(bt_id)
+		else:
+			bt.scan(bt_id)
+	elif r != BtLink.NO and not _bt_asked.has(r):
+		_bt_asked[r] = true
+		bt.ask(r)
 
 func _listen() -> void:
 	_stop_udp()
@@ -135,6 +208,8 @@ func _listen() -> void:
 
 func search() -> void:
 	close()
+	bt_id = 0   # irgendein Spiel in der Nähe
+	_seek_bt("scan")
 	_udp = PacketPeerUDP.new()
 	_udp.bind(0)
 	_mode = "search"
@@ -172,14 +247,17 @@ func leave() -> void:
 func close() -> void:
 	_others.clear()
 	_retry_until = 0.0
+	_bt_want = ""
 	_drop()
+	bt.stop()
 
 func _drop() -> void:
 	_leave_at = 0.0
 	active = false
 	_mode = ""
 	_stop_udp()
-	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+	over_bt = false
+	if multiplayer.multiplayer_peer and not multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = null
 
@@ -194,11 +272,12 @@ func _process(_dt: float) -> void:
 		if now > _leave_at:
 			_drop()
 		return
+	_poll_bt(now)
 	if _mode == "retry":
 		if now > _retry_until:
 			_retry_until = 0.0
 			_fail("Die Verbindung ließ sich nicht wiederherstellen.")
-		elif now > _next_try:
+		elif now > _next_try and last_ip != "":
 			join(last_ip)
 		return
 	if _mode == "join" and not active and now > _until and _others.size() > 0:
@@ -206,12 +285,16 @@ func _process(_dt: float) -> void:
 		return
 	if _mode == "join" and not active and now > _until:
 		_fail("Kein Spiel unter dieser Adresse gefunden.")
+	if _mode == "bt" and now > _until:
+		_fail("Kein Spiel gefunden. Liegen die Handys nah beieinander und ist Bluetooth an?")
 	if _udp == null:
 		return
 	if _mode == "search":
 		if now > _until:
 			_until = now + 20.0   # weitersuchen, nur einen Hinweis geben
-			hint.emit("Noch kein Spiel gefunden, ich suche weiter. Sind beide im selben WLAN oder Hotspot?")
+			hint.emit("Noch kein Spiel gefunden, ich suche weiter. Beide brauchen dasselbe WLAN, einen Hotspot oder Bluetooth.")
+		if no_lan:
+			return
 		if _queue.is_empty():
 			_fill_queue()
 		# Nur wenige Pakete je Bild: Bei allen 254 auf einmal läuft der Sendepuffer
@@ -249,6 +332,18 @@ func _fill_queue() -> void:
 	for b in bases:
 		for i in range(2, 255):
 			_queue.append(b + str(i))
+
+## Inhalt eines QR-Codes: gleichzeitig Bluetooth mit Kennung und die WLAN-Adressen
+func join_code(id: int, ips: PackedStringArray) -> void:
+	close()
+	bt_id = id
+	last_ip = ""
+	_seek_bt("scan")
+	if ips.is_empty() or local_ips().is_empty():
+		_mode = "bt"
+		_until = _now() + 25.0
+	else:
+		join_any(ips)
 
 ## Adressen aus dem QR-Code nacheinander versuchen
 func join_any(ips: PackedStringArray) -> void:

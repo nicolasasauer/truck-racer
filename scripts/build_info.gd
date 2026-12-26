@@ -5,4 +5,4 @@ const VERSION := "0.6.0"
 const BUILD := 6
 const DATE := "26.12.2026"
 ## Nur Geräte mit gleicher Netzversion können zusammen fahren.
-const NET := 7
+const NET := 8

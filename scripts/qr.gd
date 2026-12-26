@@ -371,7 +371,7 @@ static func _try(dark: PackedByteArray, w: int, h: int, f: Array) -> String:
 				if m.is_empty():
 					continue
 				var s := _text(m)
-				if s.begins_with("HR") and s.length() in [10, 18]:
+				if _valid(s):
 					return s
 	return ""
 
@@ -404,22 +404,26 @@ static func _sample(dark: PackedByteArray, w: int, h: int, tl: Vector2, tr: Vect
 			m[y * N + x] = 1 if n >= 3 else 0
 	return m
 
-# --- Inhalt: "HR" + bis zu zwei IPv4-Adressen als Hex ------------------------
+# --- Inhalt: "B" + Kennung (3 Hex) + bis zu zwei IPv4-Adressen als Hex --------
 
-static func pack(ips: PackedStringArray) -> String:
-	var s := "HR"
+static func pack(id: int, ips: PackedStringArray) -> String:
+	var s := "B%03X" % id
 	for ip in ips.slice(0, 2):
 		for k in 4:
 			s += "%02X" % int(ip.get_slice(".", k))
 	return s
 
-static func unpack(s: String) -> PackedStringArray:
+## [Kennung, Adressen] oder leer
+static func unpack(s: String) -> Array:
+	if not _valid(s):
+		return []
 	var out := PackedStringArray()
-	if not s.begins_with("HR"):
-		return out
-	for i in range(2, s.length() - 7, 8):
+	for i in range(4, s.length() - 7, 8):
 		var part := PackedStringArray()
 		for k in 4:
 			part.append(str(s.substr(i + k * 2, 2).hex_to_int()))
 		out.append(".".join(part))
-	return out
+	return [s.substr(1, 3).hex_to_int(), out]
+
+static func _valid(s: String) -> bool:
+	return s.length() in [4, 12, 20] and s[0] == "B" and s.substr(1).is_valid_hex_number()
