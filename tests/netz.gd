@@ -20,6 +20,9 @@ func _initialize() -> void:
 	Engine.max_fps = 60
 	g = load("res://main.tscn").instantiate()
 	root.add_child(g)
+	if "--funk" in OS.get_cmdline_user_args():   # kein WLAN, nur nachgebildetes Bluetooth
+		g.net.bt = load("res://tests/funk.gd").new()
+		g.net.no_lan = true
 	run.call_deferred()
 func to_end(d: float) -> void:
 	var s: float = g.track.length - d
@@ -37,7 +40,7 @@ func run() -> void:
 	if role == "host": g._host()
 	elif "--qr" in OS.get_cmdline_user_args():   # Bild eines Codes mit einer toten und einer richtigen Adresse
 		g.hud.scan.emit()
-		var m := QR.encode(QR.pack(PackedStringArray(["192.0.2.1", "127.0.0.1"])))
+		var m := QR.encode(QR.pack(5, PackedStringArray(["192.0.2.1", "127.0.0.1"])))
 		var im := Image.create(560, 420, false, Image.FORMAT_L8); im.fill(Color(0.8, 0.8, 0.8))
 		for y in 210: for x in 210: if m[(y / 10) * 21 + x / 10]: im.set_pixel(x + 150, y + 90, Color.BLACK)
 		g.scanner._feed = CameraFeed.new(); g.scanner._wait = 99.0
