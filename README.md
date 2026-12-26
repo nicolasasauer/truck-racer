@@ -23,6 +23,7 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 | `scripts/game.gd` | Spielablauf, Kamera, Autopilot |
 
 ## Tests
+- `GODOT=/pfad/godot tests/ci.sh` führt alle automatischen Prüfungen ohne Bildschirm aus. Dasselbe Skript läuft bei jedem PR und auf `main` über den eigenen Runner (`.github/workflows/ci.yml`).
 - `godot --headless -s tests/fahrverhalten.gd`
 - `godot --fixed-fps 60 --resolution 1280x720 -s tests/ablauf.gd`
 - `godot --headless -s tests/messung.gd` (Fahrwerte und Streckenprüfung)
