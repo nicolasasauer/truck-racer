@@ -40,6 +40,7 @@ func _initialize() -> void:
 
 func run() -> void:
 	RenderingServer.render_loop_enabled = false
+	if DisplayServer.get_name() == "headless": root.size = Vector2i(1280, 720)  # ohne Bildschirm (CI)
 	await wait(0.3)
 	var h = g.hud
 	var sm = g.me.sim
