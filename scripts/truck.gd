@@ -3,6 +3,15 @@ extends Node3D
 ## Sichtbarer LKW. Fährt entweder über TruckSim (eigener) oder zeigt
 ## empfangene Zustände (Mitspieler).
 
+const CREAM := Color("f0e6d2")
+const STEEL := Color("4a4d50")
+const DARK := Color("35383b")
+const GLASS := Color("27414d")
+const LIGHT := Color("fff0b8")
+const CHROME := Color("d5d8d8")
+
+var kind := 0
+var quiet := false     # im Menü kein Motorlärm
 var sim := TruckSim.new()
 var track: Track
 var remote := false
@@ -32,11 +41,37 @@ var _clock := 0.0      # Versatz zur Uhr des Mitspielers
 var _jitter := 0.0
 var _delay := 0.12
 
-func setup(t: Track, paint: Color, is_remote := false) -> void:
+## Modell tauschen (auch mehrfach, z. B. in der Auswahl im Menü)
+func set_model(k: int, paint: Color) -> void:
+	kind = clampi(k, 0, Catalog.TRUCKS.size() - 1)
+	sim.configure(Catalog.TRUCKS[kind])
+	for n in [tractor, trailer]:
+		if n.get_parent():
+			n.queue_free()
+	tractor = Node3D.new()
+	trailer = Node3D.new()
+	_body1 = Node3D.new()
+	_body2 = Node3D.new()
+	_front.clear()
+	_wheels.clear()
+	_dust.clear()
+	_build(paint)
+	sim.p2 = sim.trailer_pos()
+
+func set_track(t: Track) -> void:
 	track = t
 	sim.track = t
+	for d in _dust:
+		_dust_color(d)
+
+func _dust_color(d: CPUParticles3D) -> void:
+	if track:
+		(d.mesh as SphereMesh).material.albedo_color = Color(track.map.dust)
+
+func setup(t: Track, k: int, paint: Color, is_remote := false) -> void:
 	remote = is_remote
-	_build(paint)
+	set_model(k, paint)
+	set_track(t)
 	if not remote:
 		for d: Array in [[_engine, "engine"], [_gravel, "gravel"]]:
 			var w: AudioStreamWAV = load("res://audio/%s.wav" % d[1])
@@ -77,41 +112,133 @@ func _build(paint: Color) -> void:
 	trailer.add_child(_body2)
 	var mat := LowPoly.material()
 	_mat = mat
-	var cream := Color("f0e6d2")
-	var steel := Color("4a4d50")
-	var glass := Color("27414d")
-	# Zugmaschine, vorne = -Z
 	var lp := LowPoly.new()
-	lp.box(Vector3(0, 0.82, 0.35), Vector3(1.0, 0.32, 5.7), steel)
-	lp.box(Vector3(0, 0.78, -2.72), Vector3(2.4, 0.62, 0.5), Color("35383b"))
+	match kind:
+		1: _cab_long(lp, paint)
+		2: _cab_short(lp, paint)
+		3: _cab_aero(lp, paint)
+		_: _cab_classic(lp, paint)
+	_mesh(_body1, lp.done(), mat)
+	for s: float in [-1.0, 1.0]:
+		_wheel(tractor, Vector3(1.05 * s, 0.54, -sim.front), 0.36, mat, true)
+		_wheel(tractor, Vector3(0.98 * s, 0.54, sim.rear), 0.58, mat)
+		if kind == 1:
+			_wheel(tractor, Vector3(0.98 * s, 0.54, sim.rear - 1.2), 0.58, mat)
+	lp = LowPoly.new()
+	match kind:
+		1: _tank(lp, paint)
+		2: _tipper(lp, paint)
+		3: _reefer(lp, paint)
+		_: _logs(lp, paint)
+	var back := sim.axle + 1.8
+	lp.box(Vector3(0, 0.95, back - 0.05), Vector3(2.3, 0.3, 0.12), DARK)
+	_mesh(_body2, lp.done(), mat)
+	for z: float in [sim.axle - 0.62, sim.axle + 0.63]:
+		for s: float in [-1.0, 1.0]:
+			_wheel(trailer, Vector3(0.98 * s, 0.54, z), 0.5, mat)
+	lp = LowPoly.new()
+	for s: float in [-1.0, 1.0]:
+		lp.box(Vector3(0.9 * s, 0.95, back + 0.02), Vector3(0.4, 0.2, 0.08), Color.WHITE)
+	_lamp = StandardMaterial3D.new()
+	_lamp.albedo_color = Color("8c1f1a")
+	_lamp.emission = Color("ff3b26")
+	_lamp.emission_enabled = true
+	_mesh(_body2, lp.done(), _lamp)
+	_build_dust()
+
+## Rahmen, Kupplungsplatte, Kotflügel, Tanks: bei allen gleich
+func _chassis(lp: LowPoly, nose: float) -> void:
+	var tail := sim.rear + 0.8
+	lp.box(Vector3(0, 0.82, (tail - nose) / 2), Vector3(1.0, 0.32, tail + nose - 0.2), STEEL)
+	lp.box(Vector3(0, 1.06, sim.hitch), Vector3(1.1, 0.16, 1.1), DARK)
+	for s: float in [-1.0, 1.0]:
+		lp.box(Vector3(1.0 * s, 1.24, sim.rear - (0.6 if kind == 1 else 0.0)), Vector3(0.66, 0.08, 2.6 if kind == 1 else 1.4), STEEL)
+
+func _mirrors(lp: LowPoly, z: float, y: float) -> void:
+	for s: float in [-1.0, 1.0]:
+		lp.box(Vector3(1.38 * s, y, z), Vector3(0.22, 0.7, 0.14), DARK)
+
+func _cab_classic(lp: LowPoly, paint: Color) -> void:
+	_chassis(lp, 2.6)
+	lp.box(Vector3(0, 0.78, -2.72), Vector3(2.4, 0.62, 0.5), DARK)
 	lp.box(Vector3(0, 1.5, -1.65), Vector3(2.4, 1.1, 2.2), paint)
-	lp.box(Vector3(0, 1.62, -1.65), Vector3(2.44, 0.24, 2.24), cream)
-	lp.box(Vector3(0, 2.6, -1.6), Vector3(2.36, 1.12, 2.1), glass, Vector2(0.92, 0.88), 0.08)
+	lp.box(Vector3(0, 1.62, -1.65), Vector3(2.44, 0.24, 2.24), CREAM)
+	lp.box(Vector3(0, 2.6, -1.6), Vector3(2.36, 1.12, 2.1), GLASS, Vector2(0.92, 0.88), 0.08)
 	lp.box(Vector3(0, 2.6, -0.78), Vector3(2.38, 1.14, 0.62), paint, Vector2(0.92, 0.96))
 	lp.box(Vector3(0, 3.24, -1.45), Vector3(2.22, 0.2, 1.95), paint, Vector2(0.94, 0.9))
-	lp.box(Vector3(0, 3.42, -2.1), Vector3(1.9, 0.14, 0.14), steel)
+	lp.box(Vector3(0, 3.42, -2.1), Vector3(1.9, 0.14, 0.14), STEEL)
 	for i in 4:
 		lp.box(Vector3(-0.72 + i * 0.48, 3.52, -2.14), Vector3(0.28, 0.24, 0.16), Color("ffe9a8"))
 	for s: float in [-1.0, 1.0]:
-		lp.box(Vector3(0.88 * s, 1.08, -2.8), Vector3(0.44, 0.28, 0.4), Color("fff0b8"))
-		lp.box(Vector3(1.38 * s, 2.5, -2.45), Vector3(0.22, 0.7, 0.14), Color("35383b"))
+		lp.box(Vector3(0.88 * s, 1.08, -2.8), Vector3(0.44, 0.28, 0.4), LIGHT)
 		lp.box(Vector3(1.0 * s, 0.8, 0.45), Vector3(0.6, 0.6, 1.3), Color("9aa0a2"))
-		lp.box(Vector3(1.0 * s, 1.24, 2.3), Vector3(0.66, 0.08, 1.4), steel)
-	lp.cyl(Vector3(0.95, 1.0, -0.35), Vector3(0.95, 3.75, -0.35), 0.1, 0.1, 6, Color("c9c6bd"))
-	lp.box(Vector3(0, 1.06, 1.9), Vector3(1.1, 0.16, 1.1), Color("35383b"))
-	_mesh(_body1, lp.done(), mat)
+	_mirrors(lp, -2.45, 2.5)
+	lp.cyl(Vector3(0.95, 1.0, -0.35), Vector3(0.95, 3.75, -0.35), 0.1, 0.1, 6, CHROME)
+
+func _cab_long(lp: LowPoly, paint: Color) -> void:
+	_chassis(lp, 3.4)
+	lp.box(Vector3(0, 0.72, -3.5), Vector3(2.5, 0.5, 0.34), CHROME)
+	lp.box(Vector3(0, 1.55, -2.35), Vector3(1.55, 1.15, 2.1), paint, Vector2(0.9, 0.96), 0.03)
+	lp.box(Vector3(0, 1.45, -3.42), Vector3(1.2, 0.95, 0.1), CHROME)
+	for i in 5:
+		lp.box(Vector3(-0.44 + i * 0.22, 1.45, -3.49), Vector3(0.08, 0.8, 0.06), DARK)
 	for s: float in [-1.0, 1.0]:
-		_wheel(tractor, Vector3(1.05 * s, 0.54, -1.5), 0.36, mat, true)
-		_wheel(tractor, Vector3(0.98 * s, 0.54, 2.3), 0.58, mat)
-	# Auflieger mit Stämmen
-	lp = LowPoly.new()
+		lp.box(Vector3(1.02 * s, 1.2, -2.35), Vector3(0.52, 0.26, 1.7), paint.darkened(0.12), Vector2(0.8, 0.7))
+		lp.box(Vector3(1.02 * s, 1.25, -3.2), Vector3(0.36, 0.32, 0.2), LIGHT)
+		lp.cyl(Vector3(1.0 * s, 0.75, -0.95), Vector3(1.0 * s, 0.75, 0.55), 0.36, 0.36, 8, CHROME)
+		lp.cyl(Vector3(1.12 * s, 1.0, 0.62), Vector3(1.12 * s, 4.1, 0.62), 0.12, 0.12, 7, CHROME, DARK)
+	lp.box(Vector3(0, 1.6, -0.35), Vector3(2.3, 1.3, 1.9), paint)
+	lp.box(Vector3(0, 2.68, -0.5), Vector3(2.24, 0.9, 1.5), GLASS, Vector2(0.92, 0.72), 0.14)
+	lp.box(Vector3(0, 2.72, 0.2), Vector3(2.26, 1.0, 0.8), paint, Vector2(0.94, 0.95))
+	lp.box(Vector3(0, 3.24, -0.1), Vector3(2.12, 0.18, 1.3), paint)
+	lp.box(Vector3(0, 1.5, -0.35), Vector3(2.34, 0.18, 1.94), CREAM)
+	for i in 5:
+		lp.box(Vector3(-0.8 + i * 0.4, 3.4, -0.6), Vector3(0.18, 0.14, 0.18), Color("ffb347"))
+	_mirrors(lp, -1.05, 2.5)
+
+func _cab_short(lp: LowPoly, paint: Color) -> void:
+	_chassis(lp, 2.4)
+	lp.box(Vector3(0, 0.8, -2.5), Vector3(2.44, 0.7, 0.5), DARK)
+	for i in 3:
+		lp.box(Vector3(-0.8 + i * 0.8, 0.8, -2.77), Vector3(0.4, 0.5, 0.06), Color("e8b23a"))
+	lp.box(Vector3(0, 1.62, -1.6), Vector3(2.4, 1.3, 1.8), paint)
+	lp.box(Vector3(0, 2.68, -1.55), Vector3(2.34, 0.86, 1.7), GLASS, Vector2(0.94, 0.9), 0.05)
+	lp.box(Vector3(0, 2.68, -0.9), Vector3(2.36, 0.88, 0.45), paint, Vector2(0.94, 1.0))
+	lp.box(Vector3(0, 3.2, -1.5), Vector3(2.3, 0.2, 1.8), paint)
+	lp.box(Vector3(0, 3.28, -2.3), Vector3(2.3, 0.1, 0.5), DARK)
 	for s: float in [-1.0, 1.0]:
-		lp.box(Vector3(0.45 * s, 1.24, -0.4), Vector3(0.18, 0.26, 8.8), paint.darkened(0.25))
+		lp.cyl(Vector3(0.75 * s, 3.3, -1.3), Vector3(0.75 * s, 3.6, -1.3), 0.16, 0.12, 7, Color("ff9d2e"))
+		lp.box(Vector3(0.85 * s, 1.3, -2.52), Vector3(0.4, 0.4, 0.1), LIGHT)
+		lp.box(Vector3(1.0 * s, 0.8, 0.2), Vector3(0.55, 0.6, 1.0), DARK)
+	_mirrors(lp, -2.2, 2.4)
+	lp.cyl(Vector3(-0.95, 1.0, -0.45), Vector3(-0.95, 3.5, -0.45), 0.11, 0.11, 6, DARK)
+
+func _cab_aero(lp: LowPoly, paint: Color) -> void:
+	_chassis(lp, 2.6)
+	lp.box(Vector3(0, 0.85, -1.75), Vector3(2.44, 0.75, 2.4), paint.darkened(0.25))
+	lp.box(Vector3(0, 1.75, -1.72), Vector3(2.44, 1.1, 2.4), paint, Vector2(0.98, 0.94), 0.06)
+	lp.box(Vector3(0, 2.75, -1.62), Vector3(2.38, 0.95, 2.26), GLASS, Vector2(0.94, 0.78), 0.24)
+	lp.box(Vector3(0, 2.75, -0.8), Vector3(2.4, 0.97, 0.66), paint, Vector2(0.94, 1.0))
+	lp.box(Vector3(0, 3.68, -1.1), Vector3(2.24, 0.92, 1.5), paint, Vector2(0.92, 0.45), 0.36)
+	for s: float in [-1.0, 1.0]:
+		lp.box(Vector3(0.8 * s, 1.3, -2.93), Vector3(0.62, 0.14, 0.1), Color("dff4ff"))
+		lp.box(Vector3(1.14 * s, 0.85, 0.7), Vector3(0.12, 0.8, 2.2), paint.darkened(0.25))
+		lp.box(Vector3(1.12 * s, 2.3, -0.3), Vector3(0.08, 2.3, 0.6), paint)
+	lp.box(Vector3(0, 0.75, -2.95), Vector3(1.5, 0.3, 0.08), DARK)
+	_mirrors(lp, -2.5, 2.6)
+
+func _frame(lp: LowPoly, paint: Color) -> void:
+	var l := sim.pin + sim.axle + 2.5
+	for s: float in [-1.0, 1.0]:
+		lp.box(Vector3(0.45 * s, 1.24, sim.axle + 1.75 - l / 2), Vector3(0.18, 0.26, l), paint.darkened(0.25))
+
+func _logs(lp: LowPoly, paint: Color) -> void:
+	_frame(lp, paint)
 	for z: float in [-4.2, -1.3, 1.2, 3.4]:
-		lp.box(Vector3(0, 1.42, z), Vector3(2.4, 0.16, 0.2), steel)
+		lp.box(Vector3(0, 1.42, z), Vector3(2.4, 0.16, 0.2), STEEL)
 		for s: float in [-1.0, 1.0]:
-			lp.box(Vector3(1.18 * s, 2.35, z), Vector3(0.1, 1.9, 0.16), cream)
-	lp.box(Vector3(0, 2.2, -4.72), Vector3(2.4, 2.0, 0.12), steel)
+			lp.box(Vector3(1.18 * s, 2.35, z), Vector3(0.1, 1.9, 0.16), CREAM)
+	lp.box(Vector3(0, 2.2, -4.72), Vector3(2.4, 2.0, 0.12), STEEL)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
 	for row in 3:
@@ -121,20 +248,59 @@ func _build(paint: Color) -> void:
 			var e := rng.randf_range(-0.3, 0.35)
 			lp.cyl(Vector3(x, y, -4.55), Vector3(x, y, 4.1 + e), 0.225, 0.2, 7,
 				Color("8a5f42").lerp(Color("6c4a37"), rng.randf()), Color("e2b87f"))
-	lp.box(Vector3(0, 0.95, 3.95), Vector3(2.3, 0.3, 0.12), Color("35383b"))
-	_mesh(_body2, lp.done(), mat)
-	for z: float in [1.6, 2.85]:
-		for s: float in [-1.0, 1.0]:
-			_wheel(trailer, Vector3(0.98 * s, 0.54, z), 0.5, mat)
-	lp = LowPoly.new()
+
+func _tank(lp: LowPoly, paint: Color) -> void:
+	_frame(lp, paint)
+	var a := -sim.pin - 0.6
+	var b := sim.axle + 1.6
+	lp.cyl(Vector3(0, 2.45, a), Vector3(0, 2.45, b), 1.16, 1.16, 12, Color("c9ced0"))
+	lp.cyl(Vector3(0, 2.45, a - 0.22), Vector3(0, 2.45, a), 0.8, 1.16, 12, Color("aeb5b8"))
+	lp.cyl(Vector3(0, 2.45, b), Vector3(0, 2.45, b + 0.22), 1.16, 0.8, 12, Color("aeb5b8"))
+	for q in 4:
+		var z := lerpf(a + 0.4, b - 0.4, q / 3.0)
+		lp.cyl(Vector3(0, 2.45, z - 0.09), Vector3(0, 2.45, z + 0.09), 1.2, 1.2, 12, paint)
+	lp.box(Vector3(0, 3.66, (a + b) / 2), Vector3(0.6, 0.1, b - a - 1.0), DARK)
+	for q in 3:
+		var z := lerpf(a + 1.4, b - 1.4, q / 2.0)
+		lp.cyl(Vector3(0, 3.6, z), Vector3(0, 3.92, z), 0.3, 0.3, 8, STEEL)
+
+func _tipper(lp: LowPoly, paint: Color) -> void:
+	_frame(lp, paint)
+	var a := -sim.pin - 0.65
+	var b := sim.axle + 1.7
+	var m := (a + b) / 2
+	var l := b - a
+	lp.box(Vector3(0, 1.5, m), Vector3(1.9, 0.2, l), paint.darkened(0.2))
 	for s: float in [-1.0, 1.0]:
-		lp.box(Vector3(0.9 * s, 0.95, 4.02), Vector3(0.4, 0.2, 0.08), Color.WHITE)
-	_lamp = StandardMaterial3D.new()
-	_lamp.albedo_color = Color("8c1f1a")
-	_lamp.emission = Color("ff3b26")
-	_lamp.emission_enabled = true
-	_mesh(_body2, lp.done(), _lamp)
-	# Staub
+		lp.box(Vector3(1.1 * s, 2.2, m), Vector3(0.14, 1.4, l), paint)
+		for q in 5:
+			lp.box(Vector3(1.2 * s, 2.2, lerpf(a + 0.3, b - 0.3, q / 4.0)), Vector3(0.12, 1.4, 0.16), paint.darkened(0.25))
+	lp.box(Vector3(0, 2.3, a + 0.07), Vector3(2.3, 1.6, 0.14), paint)
+	lp.box(Vector3(0, 2.15, b - 0.07), Vector3(2.3, 1.3, 0.14), paint.darkened(0.1))
+	lp.box(Vector3(0, 2.2, m), Vector3(2.06, 1.0, l - 0.3), Color("9b938a"))
+	for q in 3:
+		lp.cyl(Vector3(0.1 * (q - 1), 2.65, lerpf(a + 1.2, b - 1.2, q / 2.0)), Vector3(0, 3.35 - 0.12 * (q % 2), lerpf(a + 1.2, b - 1.2, q / 2.0)), 1.0, 0.12, 8, Color("ada59a"))
+
+func _reefer(lp: LowPoly, paint: Color) -> void:
+	_frame(lp, paint)
+	var a := -sim.pin - 0.7
+	var b := sim.axle + 1.75
+	var m := (a + b) / 2
+	var l := b - a
+	lp.box(Vector3(0, 2.75, m), Vector3(2.44, 2.6, l), Color("eef0ee"))
+	lp.box(Vector3(0, 1.75, m), Vector3(2.48, 0.3, l + 0.02), paint)
+	# schräge Farbstreifen
+	for s: float in [-1.0, 1.0]:
+		for q in 2:
+			var z := m + 0.6 + q * 1.0
+			lp.quad(Vector3(1.235 * s, 1.9, z), Vector3(1.235 * s, 1.9, z + 0.6), Vector3(1.235 * s, 4.03, z - 0.7), Vector3(1.235 * s, 4.03, z - 1.3), Vector3(0, 3, m), paint if q == 0 else paint.lightened(0.35))
+	lp.box(Vector3(0, 3.4, a - 0.16), Vector3(1.7, 1.0, 0.34), Color("b9c0c4"))
+	lp.cyl(Vector3(0, 3.4, a - 0.36), Vector3(0, 3.4, a - 0.3), 0.36, 0.36, 8, DARK)
+	for s: float in [-1.0, 1.0]:
+		lp.box(Vector3(0.58 * s, 2.75, b + 0.02), Vector3(1.1, 2.4, 0.05), Color("dfe3e1"))
+		lp.box(Vector3(0.12 * s, 2.75, b + 0.06), Vector3(0.05, 2.3, 0.05), STEEL)
+
+func _build_dust() -> void:
 	for k in 2:
 		var d := CPUParticles3D.new()
 		var sm := SphereMesh.new()
@@ -168,9 +334,10 @@ func _build(paint: Color) -> void:
 		gr.colors = PackedColorArray([Color(1, 1, 1, 0.62), Color(1, 1, 1, 0)])
 		d.color_ramp = gr
 		d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		d.position = Vector3(0, 0.3, 2.6 if k == 0 else 3.2)
+		d.position = Vector3(0, 0.3, sim.rear + 0.3 if k == 0 else sim.axle + 1.0)
 		(tractor if k == 0 else trailer).add_child(d)
 		_dust.append(d)
+		_dust_color(d)
 
 ## Mitspieler durchscheinen lassen, solange beide LKWs ineinander stehen
 ## (im MVP gibt es noch keine Kollision zwischen den Spielern).
@@ -191,7 +358,7 @@ func drive(dt: float, thr: float, brk: float, st: float) -> void:
 	throttle_vis = thr
 	if absf(sim.speed) > 1.0:
 		for o: float in [2.0, 0.0]:
-			if track.hit_posts(sim.p1 + Vector2.from_angle(sim.a1) * o, 1.7):
+			if track.hit_posts(sim.p1 + Vector2.from_angle(sim.a1) * o * sim.front * 0.7, 1.7):
 				sim.hit = maxf(sim.hit, 1.6)
 		track.hit_posts(sim.p2 - Vector2.from_angle(sim.a2) * 2.0, 1.7)
 
@@ -199,7 +366,9 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 func state() -> PackedFloat32Array:
-	return PackedFloat32Array([_now(), sim.p1.x, sim.p1.y, sim.a1, sim.a2, sim.speed, sim.steer])
+	# Uhr der Simulation, nicht Echtzeit: Nach einem Ruckler rechnet Godot mehrere
+	# Schritte auf einmal, die sonst alle denselben Zeitstempel hätten.
+	return PackedFloat32Array([Engine.get_physics_frames() / 60.0, sim.p1.x, sim.p1.y, sim.a1, sim.a2, sim.speed, sim.steer])
 
 ## Zustand des Mitspielers. s[0] ist dessen Uhr: So bleibt die Bewegung auch dann
 ## gleichmäßig, wenn Pakete unregelmäßig ankommen oder fehlen (Bluetooth!).
@@ -214,7 +383,7 @@ func push_state(s: PackedFloat32Array) -> void:
 	var o := _now() - s[0]
 	if _buf.is_empty() or absf(o - _clock) > 2.0:
 		_clock = o
-	_clock = o if o < _clock else _clock + (o - _clock) * 0.002
+	_clock = o if o < _clock else _clock + (o - _clock) * 0.01
 	_jitter = maxf(_jitter * 0.99, o - _clock)
 	_buf.append(s)
 	if _buf.size() > 40:
@@ -230,7 +399,7 @@ func _play_remote(dt: float) -> void:
 		_buf.pop_front()
 	var a: PackedFloat32Array = _buf[0]
 	var b: PackedFloat32Array = _buf[1] if _buf.size() > 1 else a
-	var span := maxf(b[0] - a[0], 0.001)
+	var span := maxf(b[0] - a[0], 0.03)
 	var k := clampf((t - a[0]) / span, 0.0, 1.0 + 0.2 / span)
 	var pa := Vector2(a[1], a[2])
 	var pb := Vector2(b[1], b[2])
@@ -263,9 +432,9 @@ func _process(dt: float) -> void:
 		return
 	if remote:
 		_play_remote(dt)
-	tractor.transform = _pose(sim.p1, sim.a1, TruckSim.FRONT, TruckSim.REAR)
-	var pin := tractor.transform * Vector3(0, 0, TruckSim.HITCH)
-	trailer.transform = _pose(sim.p2, sim.a2, TruckSim.PIN, TruckSim.AXLE, pin.y)
+	tractor.transform = _pose(sim.p1, sim.a1, sim.front, sim.rear)
+	var pin := tractor.transform * Vector3(0, 0, sim.hitch)
+	trailer.transform = _pose(sim.p2, sim.a2, sim.pin, sim.axle, pin.y)
 	# Federung: Aufbau neigt sich mit Verzögerung nach
 	dt = minf(dt, 0.05)
 	var rough := sin(Time.get_ticks_msec() * 0.031) * clampf(absf(sim.speed) / 25.0, 0, 1) * (0.05 if sim.offroad else 0.012)
@@ -300,7 +469,7 @@ func _process(dt: float) -> void:
 	var lo := 0.0 if gear == 1 else tops[gear - 2] * 0.6
 	var rpm := clampf((v - lo) / (minf(tops[gear - 1], 27.0) - lo), 0.0, 1.1)
 	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.75 + rpm * 1.25 + throttle_vis * 0.12, minf(dt * 8.0, 1.0))
-	_engine.volume_db = lerpf(_engine.volume_db, -15.0 + throttle_vis * 5.0, minf(dt * 6.0, 1.0))
+	_engine.volume_db = lerpf(_engine.volume_db, -60.0 if quiet else -15.0 + throttle_vis * 5.0, minf(dt * 6.0, 1.0))
 	_gravel.volume_db = linear_to_db(clampf(v / 26.0 * 0.12 + sim.slip * 0.3, 0.0001, 0.4))
 	_gravel.pitch_scale = 0.8 + v / 60.0
 	if _was_brk and not sim.braking and v < 12.0:

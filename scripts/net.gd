@@ -9,12 +9,13 @@ signal lost
 signal failed(msg: String)
 signal state_in(s: PackedFloat32Array)
 signal start_in
+signal profile_in(truck: int, paint: int, map: int)
 signal finish_in(time: float)
 
 const PORT := 47110
 const FIND_PORT := 47111
-const HELLO := "HOLZLASTER1?"
-const REPLY := "HOLZLASTER1!"
+const HELLO := "HOLZLASTER2?"
+const REPLY := "HOLZLASTER2!"
 
 var active := false
 var _udp: PacketPeerUDP
@@ -131,6 +132,10 @@ func send_state(s: PackedFloat32Array) -> void:
 	if active:
 		_state.rpc(s)
 
+func send_profile(truck: int, paint: int, map: int) -> void:
+	if active:
+		_profile.rpc(truck, paint, map)
+
 func send_start() -> void:
 	if is_host():
 		_start.rpc()
@@ -142,6 +147,10 @@ func send_finish(t: float) -> void:
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func _state(s: PackedFloat32Array) -> void:
 	state_in.emit(s)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _profile(truck: int, paint: int, map: int) -> void:
+	profile_in.emit(truck, paint, map)
 
 @rpc("authority", "call_local", "reliable")
 func _start() -> void:

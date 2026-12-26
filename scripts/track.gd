@@ -1,14 +1,10 @@
 class_name Track
 extends Node3D
-## Strecke, Gelände und Wald. Alles entsteht aus POINTS und einem festen Seed,
+## Strecke, Gelände und Wald. Alles entsteht aus dem Streckeneintrag in Catalog.MAPS,
 ## dadurch ist die Welt auf beiden Handys identisch.
 
-const POINTS: Array[Vector2] = [
-	Vector2(-100, 220), Vector2(60, 225), Vector2(200, 200), Vector2(290, 130), Vector2(250, 50),
-	Vector2(150, 40), Vector2(110, -20), Vector2(170, -80), Vector2(280, -90), Vector2(330, -170),
-	Vector2(250, -240), Vector2(120, -220), Vector2(40, -150), Vector2(-20, -60), Vector2(-100, -30),
-	Vector2(-160, -90), Vector2(-130, -190), Vector2(-220, -250), Vector2(-320, -190), Vector2(-310, -80),
-	Vector2(-230, 0), Vector2(-290, 90), Vector2(-320, 180), Vector2(-230, 235)]
+var map: Dictionary
+var grip := 0.95
 const HALF_WIDTH := 5.0
 const STEP := 2.0
 const CELL := 4.0
@@ -32,11 +28,13 @@ var _noise := FastNoiseLite.new()
 var _forest := FastNoiseLite.new()
 var _rng := RandomNumberGenerator.new()
 
-func build() -> void:
-	_noise.seed = 7
+func build(m: Dictionary) -> void:
+	map = m
+	grip = m.grip
+	_noise.seed = m.seed
 	_noise.frequency = 0.0045
 	_noise.fractal_octaves = 3
-	_forest.seed = 21
+	_forest.seed = m.seed * 3
 	_forest.frequency = 0.011
 	_rng.seed = 4711
 	_build_line()
@@ -122,10 +120,12 @@ func _v3(p: Vector2, up := 0.0) -> Vector3:
 
 func _build_line() -> void:
 	var raw := PackedVector2Array()
-	var n := POINTS.size()
+	var src: Array = map.points
+	var n := src.size()
 	for i in n:
 		for k in 40:
-			raw.append(POINTS[i].cubic_interpolate(POINTS[(i + 1) % n], POINTS[posmod(i - 1, n)], POINTS[(i + 2) % n], k / 40.0))
+			var c: Vector2 = src[i]
+			raw.append(c.cubic_interpolate(src[(i + 1) % n], src[posmod(i - 1, n)], src[(i + 2) % n], k / 40.0))
 	raw.append(raw[0])
 	length = 0.0
 	for i in raw.size() - 1:
@@ -142,7 +142,7 @@ func _build_line() -> void:
 		acc += l
 
 func _hill(p: Vector2) -> float:
-	return _noise.get_noise_2d(p.x, p.y) * 26.0
+	return _noise.get_noise_2d(p.x, p.y) * float(map.hills)
 
 func _build_grid() -> void:
 	var total := NX * NZ
@@ -191,6 +191,9 @@ func _build_grid() -> void:
 			var rough := _hill(p) + _noise.get_noise_2d(p.x * 6.0, p.y * 6.0) * 2.5
 			var border: float = maxf(absf(p.x) - 390.0, absf(p.y) - 290.0)
 			rough += maxf(border, 0.0) * 0.45
+			if map.theme == "canyon":   # Tafelberge mit steilen Flanken
+				var mesa := _forest.get_noise_2d(p.x * 0.8, p.y * 0.8)
+				rough += smoothstep(0.02, 0.1, mesa) * 13.0 + smoothstep(0.2, 0.27, mesa) * 11.0
 			if ws[c] > 0.0:
 				# feiner Abstand zum Segment statt nur zum Punkt
 				var a := pts[posmod(grid_i[c] - 1, n)]
@@ -205,9 +208,11 @@ func _build_grid() -> void:
 func _build_mesh() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/terrain.gdshader")
-	var meadow := Color("a3ab62").srgb_to_linear()
-	var meadow2 := Color("bdb56e").srgb_to_linear()
-	var wood := Color("6f8557").srgb_to_linear()
+	for k: String in ["road", "rut", "verge"]:
+		mat.set_shader_parameter(k, Color(map[k]))
+	var meadow := Color(map.grass).srgb_to_linear()
+	var meadow2 := Color(map.grass2).srgb_to_linear()
+	var wood := Color(map.wood).srgb_to_linear()
 	var ch := 22
 	for cj in range(0, NZ - 1, ch):
 		for ci in range(0, NX - 1, ch):
@@ -231,7 +236,11 @@ func _build_mesh() -> void:
 					uv.append(Vector2(grid_d[c], absf(grid_d[c])))
 					var f := smoothstep(-0.15, 0.1, _forest.get_noise_2d(x, z))
 					var m := meadow.lerp(meadow2, 0.5 + 0.5 * _noise.get_noise_2d(x * 9.0, z * 9.0))
-					col.append(m.lerp(wood, f))
+					m = m.lerp(wood, f)
+					if map.theme == "canyon":   # Gesteinsschichten
+						var band := fposmod(grid_h[c] * 0.24, 1.0)
+						m = m.darkened(0.2) if band < 0.35 else m
+					col.append(m)
 			for j in ez - cj:
 				for i in ex - ci:
 					var a := j * w + i
@@ -257,12 +266,15 @@ func add_solid(p: Vector2, r: float) -> void:
 		solids[c] = []
 	solids[c].append(Vector3(p.x, p.y, r))
 
-func _fir() -> ArrayMesh:
+func _fir(snow := false) -> ArrayMesh:
 	var lp := LowPoly.new()
+	var g := [Color("4a7668"), Color("548272"), Color("608e7c")]
+	if snow:
+		g = [Color("5d7f86"), Color("8fabb4"), Color("e9f0f5")]
 	lp.cyl(Vector3(0, -0.6, 0), Vector3(0, 2.0, 0), 0.32, 0.26, 5, Color("5b4334"))
-	lp.cyl(Vector3(0, 1.4, 0), Vector3(0, 5.2, 0), 2.3, 0.5, 7, Color("4a7668"))
-	lp.cyl(Vector3(0, 3.8, 0), Vector3(0, 7.6, 0), 1.75, 0.35, 7, Color("548272"))
-	lp.cyl(Vector3(0, 6.2, 0), Vector3(0, 10.2, 0), 1.2, 0.0, 7, Color("608e7c"))
+	lp.cyl(Vector3(0, 1.4, 0), Vector3(0, 5.2, 0), 2.3, 0.5, 7, g[0])
+	lp.cyl(Vector3(0, 3.8, 0), Vector3(0, 7.6, 0), 1.75, 0.35, 7, g[1])
+	lp.cyl(Vector3(0, 6.2, 0), Vector3(0, 10.2, 0), 1.2, 0.0, 7, g[2])
 	return lp.done()
 
 func _birch() -> ArrayMesh:
@@ -272,14 +284,52 @@ func _birch() -> ArrayMesh:
 	lp.cyl(Vector3(0, 4.6, 0), Vector3(0, 7.4, 0), 1.9, 0.5, 7, Color("ddb06a"))
 	return lp.done()
 
-func _rock() -> ArrayMesh:
+func _bare_tree() -> ArrayMesh:
 	var lp := LowPoly.new()
-	lp.cyl(Vector3(0, -0.5, 0), Vector3(0.1, 0.6, 0), 1.2, 0.95, 6, Color("8b8a85"))
-	lp.cyl(Vector3(0.1, 0.6, 0), Vector3(0.2, 1.1, 0.1), 0.95, 0.35, 6, Color("a09e97"))
+	var c := Color("6d5f5c")
+	lp.cyl(Vector3(0, -0.6, 0), Vector3(0.1, 3.4, 0), 0.26, 0.17, 5, c)
+	for k in 5:
+		var d := Vector3(cos(k * 2.4), 1.1, sin(k * 2.4))
+		var o := Vector3(0.08, 2.0 + k * 0.4, 0)
+		lp.cyl(o, o + d * (1.7 - k * 0.12), 0.1, 0.03, 4, c)
 	return lp.done()
 
+func _rock(c := Color("8b8a85"), top := Color("a09e97")) -> ArrayMesh:
+	var lp := LowPoly.new()
+	lp.cyl(Vector3(0, -0.5, 0), Vector3(0.1, 0.6, 0), 1.2, 0.95, 6, c)
+	lp.cyl(Vector3(0.1, 0.6, 0), Vector3(0.2, 1.1, 0.1), 0.95, 0.35, 6, top)
+	return lp.done()
+
+func _cactus() -> ArrayMesh:
+	var lp := LowPoly.new()
+	var c := Color("5f8f62")
+	lp.cyl(Vector3(0, -0.5, 0), Vector3(0, 4.4, 0), 0.42, 0.34, 7, c)
+	lp.cyl(Vector3(0, 1.7, 0), Vector3(1.2, 1.9, 0), 0.26, 0.26, 6, c)
+	lp.cyl(Vector3(1.15, 1.7, 0), Vector3(1.15, 3.5, 0), 0.27, 0.2, 6, c)
+	lp.cyl(Vector3(0, 2.3, 0), Vector3(-1.05, 2.5, 0), 0.24, 0.24, 6, c)
+	lp.cyl(Vector3(-1.0, 2.3, 0), Vector3(-1.0, 3.8, 0), 0.24, 0.18, 6, c)
+	return lp.done()
+
+func _bush() -> ArrayMesh:
+	var lp := LowPoly.new()
+	lp.cyl(Vector3(0, -0.2, 0), Vector3(0, 0.55, 0), 0.5, 0.85, 6, Color("a08a52"))
+	lp.cyl(Vector3(0, 0.55, 0), Vector3(0, 0.95, 0), 0.85, 0.3, 6, Color("b89d5f"))
+	return lp.done()
+
+## Je Art: [Mesh, min. Walddichte, Wahrscheinlichkeit, Hindernisradius (0 = keins)]
+func _kinds() -> Array:
+	match map.theme:
+		"canyon":
+			return [[_cactus(), -1.0, 0.03, 0.45], [_bush(), -1.0, 0.09, 0.0], [_rock(Color("a85c3e"), Color("c77b54")), -1.0, 0.03, 1.1]]
+		"winter":
+			return [[_fir(true), 0.0, 0.5, 0.45], [_bare_tree(), -0.25, 0.06, 0.3], [_rock(Color("7f8b99"), Color("eef3f7")), -1.0, 0.018, 1.1], [_fir(true), -1.0, 0.03, 0.45]]
+	return [[_fir(), -0.05, 0.62, 0.45], [_birch(), -0.22, 0.14, 0.3], [_rock(), -1.0, 0.015, 1.1]]
+
 func _build_scenery() -> void:
-	var kinds := [{}, {}, {}]  # je Chunk eine Liste Transforms
+	var defs := _kinds()
+	var kinds := []  # je Art: Chunk -> Liste Transforms
+	for k in defs:
+		kinds.append({})
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/tree.gdshader")
 	var step := 6.4
@@ -298,14 +348,11 @@ func _build_scenery() -> void:
 			if d < 10.5:
 				continue
 			var kind := -1
-			if f > -0.05 and roll < 0.62:
-				kind = 0
-			elif f > -0.22 and roll < 0.16:
-				kind = 1
-			elif roll > 0.985:
-				kind = 2
-			elif d < 24.0 and roll > 0.93:
-				kind = 1
+			for q in defs.size():
+				if kind < 0 and f > defs[q][1]:
+					if roll < defs[q][2]:
+						kind = q
+					roll = (roll - defs[q][2]) / (1.0 - defs[q][2])
 			if kind < 0:
 				continue
 			var key := Vector2i((p / 88.0).floor())
@@ -313,16 +360,16 @@ func _build_scenery() -> void:
 				kinds[kind][key] = []
 			var b := Basis(Vector3.UP, rot).scaled(Vector3(size, size * _rng.randf_range(0.9, 1.15), size))
 			kinds[kind][key].append(Transform3D(b, _v3(p)))
-			add_solid(p, [0.45, 0.3, 1.1][kind] * size)
+			if defs[kind][3] > 0.0:
+				add_solid(p, defs[kind][3] * size)
 		x += step
-	var meshes := [_fir(), _birch(), _rock()]
-	for k in 3:
+	for k in defs.size():
 		for key: Vector2i in kinds[k]:
 			var list: Array = kinds[k][key]
 			var o := Vector3(key.x * 88.0 + 44.0, 0, key.y * 88.0 + 44.0)
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = meshes[k]
+			mm.mesh = defs[k][0]
 			mm.instance_count = list.size()
 			for i in list.size():
 				var t: Transform3D = list[i]
@@ -393,15 +440,22 @@ func _build_props() -> void:
 			add_solid(p, 0.9)
 		s += 4.0
 
-	# Holzpolter am Rand
+	# Holzpolter am Rand, im Canyon Fässer
 	lp = LowPoly.new()
-	for row in 3:
+	if map.theme == "canyon":
+		for q in 5:
+			for row in (2 if q % 2 else 1):
+				var o := Vector3((q % 2) * 0.9 - 0.45, row * 1.15, -2.0 + q)
+				lp.cyl(o, o + Vector3(0, 1.1, 0), 0.42, 0.42, 8, [Color("b5532f"), Color("3f7f86"), Color("d9a441")][(q + row) % 3], Color("5a4a42"))
+	for row in (0 if map.theme == "canyon" else 3):
 		for q in 5 - row:
 			var y := 0.4 + row * 0.62
 			var xx := (q - (4 - row) * 0.5) * 0.74
 			lp.cyl(Vector3(xx, y, -2.6), Vector3(xx, y, 2.6), 0.36, 0.36, 7, Color("6f4f3a"), Color("d9b07a"))
 	var pile := lp.done()
-	for k: int in [90, 420, 760, 1180, 1540, 1900, 2230]:
+	for k: int in [90, 420, 760, 1180, 1540, 1900, 2230, 2700]:
+		if k > length - 60.0:
+			continue
 		var d := dir_at(k)
 		var r := Vector2(-d.y, d.x) * (1.0 if k % 40 == 0 else -1.0)
 		var p := point_at(k) + r * 9.6
@@ -409,11 +463,16 @@ func _build_props() -> void:
 		for o: float in [-1.8, 0.0, 1.8]:
 			add_solid(p + d * o, 1.6)
 
-	# Schwarzwaldhöfe
+	# Schwarzwaldhöfe, im Winter verschneit, im Canyon Flachdachhäuser
 	lp = LowPoly.new()
-	lp.box(Vector3(0, 1.0, 0), Vector3(9, 4.0, 13), Color("eadfc8"))
-	lp.box(Vector3(0, 4.0, 0), Vector3(9.2, 2.4, 13.2), Color("6b4530"))
-	lp.box(Vector3(0, 7.6, 0), Vector3(12.5, 6.0, 17), Color("7a4a3a"), Vector2(0.02, 0.62))
+	if map.theme == "canyon":
+		lp.box(Vector3(0, 1.4, 0), Vector3(9, 6.0, 13), Color("e3b98c"))
+		lp.box(Vector3(0, 4.7, 0), Vector3(9.6, 0.7, 13.6), Color("b97a55"))
+		lp.box(Vector3(1.5, 6.3, 3.0), Vector3(5, 2.8, 6), Color("ecc79c"))
+	else:
+		lp.box(Vector3(0, 1.0, 0), Vector3(9, 4.0, 13), Color("eadfc8"))
+		lp.box(Vector3(0, 4.0, 0), Vector3(9.2, 2.4, 13.2), Color("6b4530"))
+		lp.box(Vector3(0, 7.6, 0), Vector3(12.5, 6.0, 17), Color("eef3f7") if map.theme == "winter" else Color("7a4a3a"), Vector2(0.02, 0.62))
 	for q in 4:
 		for side: float in [-1.0, 1.0]:
 			lp.box(Vector3(4.6 * side, 4.0, -4.6 + q * 3.0), Vector3(0.16, 1.1, 1.1), Color("ffd98a"))
@@ -421,7 +480,7 @@ func _build_props() -> void:
 	for k: int in [40, 700, 1330, 2060]:
 		var d := dir_at(k)
 		var p := point_at(k) - Vector2(-d.y, d.x) * 27.0
-		if absf(locate(p).y) < 18.0:
+		if locate(p).y < 18.0:
 			continue
 		_place(house, p, atan2(d.x, d.y))
 		for o: float in [-4.5, 0.0, 4.5]:

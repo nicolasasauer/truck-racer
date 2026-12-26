@@ -3,6 +3,10 @@ extends CanvasLayer
 ## Menüs, Anzeigen und Touch-Steuerung.
 
 signal solo
+signal duo
+signal pick_truck(i: int)
+signal pick_paint(i: int)
+signal pick_map(i: int)
 signal host
 signal search
 signal join(ip: String)
@@ -46,7 +50,16 @@ var lobby_start: Button
 var res_t: Label
 var res_l: Label
 var res_again: Button
-var menu_best: Label
+var side := VBoxContainer.new()     # Auswahl rechts im Hauptmenü
+var sel := [0, 0, 0]                # LKW, Farbe, Strecke
+var truck_name: Label
+var truck_text: Label
+var bars := Control.new()
+var swatches: Array[Button] = []
+var map_name: Label
+var map_text: Label
+var map_pic := Control.new()
+var _outlines := {}
 var track: Track
 var dots: Array = []
 var _map_pts := PackedVector2Array()
@@ -193,15 +206,19 @@ func _build_panels() -> void:
 	var v := _panel("menu", true)
 	var t := _label(v, "Holzlaster\nRallye", 72)
 	t.add_theme_constant_override("line_spacing", -16)
-	menu_best = _label(v, "", 26, CREAM, false)
+	v.custom_minimum_size.x = 300
 	_button(v, "Solo fahren", func() -> void: solo.emit(), true)
-	_button(v, "Spiel zu zweit eröffnen", func() -> void: host.emit())
-	_button(v, "Spiel zu zweit beitreten", func() -> void: search.emit())
-	var cb: Button
-	cb = _button(v, "Ton: an", func() -> void:
-		var off := cb_text_toggle()
-		mute.emit(off))
-	cb.name = "Ton"
+	_button(v, "Zu zweit", func() -> void: duo.emit())
+	_button(v, "Ton: an", func() -> void: mute.emit(cb_text_toggle())).name = "Ton"
+	_build_choice()
+
+	v = _panel("duo", true)
+	_label(v, "Zu zweit", 56)
+	var info := _label(v, "Verbindet beide Handys mit demselben WLAN oder einem Hotspot. Wer eröffnet, bestimmt die Strecke.", 27, CREAM, false)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_button(v, "Spiel eröffnen", func() -> void: host.emit(), true)
+	_button(v, "Spiel beitreten", func() -> void: search.emit())
+	_button(v, "Zurück", func() -> void: cancel.emit())
 
 	v = _panel("lobby", true)
 	lobby_t = _label(v, "", 48)
@@ -234,6 +251,118 @@ func _build_panels() -> void:
 	_at(note_l, 0.5, 1, -400, -150, 800, 40)
 	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
+func _card(p: Node) -> VBoxContainer:
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", _box(Color(INK, 0.86), 16, 22, 16))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	pc.add_child(v)
+	p.add_child(pc)
+	return v
+
+## Zeile mit großen Pfeilen: ‹ Name ›
+func _picker(v: Node, id: String, cb: Callable) -> Label:
+	var h := HBoxContainer.new()
+	v.add_child(h)
+	var names := ["Zurueck", "Weiter"]
+	var l: Label
+	for k in 2:
+		var b := _button(h, "", cb.bind(-1 if k == 0 else 1))
+		b.name = id + names[k]
+		b.custom_minimum_size = Vector2(68, 64)
+		b.draw.connect(func() -> void:
+			var c := b.size / 2
+			var q := -1.0 if k == 0 else 1.0
+			b.draw_colored_polygon(PackedVector2Array([c + Vector2(11 * q, 0), c + Vector2(-8 * q, -14), c + Vector2(-8 * q, 14)]), INK))
+		if k == 0:
+			l = _label(h, "", 40)
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return l
+
+func _build_choice() -> void:
+	side.add_theme_constant_override("separation", 14)
+	side.custom_minimum_size.x = 400
+	side.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	side.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	side.grow_vertical = Control.GROW_DIRECTION_BOTH
+	side.offset_right = -36
+	root.add_child(side)
+	var v := _card(side)
+	truck_name = _picker(v, "LKW", func(d: int) -> void: pick_truck.emit(posmod(sel[0] + d, Catalog.TRUCKS.size())))
+	truck_text = _label(v, "", 25, CREAM, false)
+	truck_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	truck_text.custom_minimum_size.y = 62
+	bars.custom_minimum_size = Vector2(0, 112)
+	bars.draw.connect(_draw_bars)
+	v.add_child(bars)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 4)
+	v.add_child(h)
+	for i in Catalog.PAINTS.size():
+		var b := _button(h, "", func() -> void: pick_paint.emit(i))
+		b.name = "Farbe%d" % i
+		b.custom_minimum_size = Vector2(56, 56)
+		for st: String in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+		b.draw.connect(func() -> void:
+			if sel[1] == i:
+				b.draw_circle(b.size / 2, 26.0, CREAM)
+				b.draw_circle(b.size / 2, 22.0, INK)
+			b.draw_circle(b.size / 2, 18.0, Catalog.PAINTS[i]))
+		swatches.append(b)
+	v = _card(side)
+	map_name = _picker(v, "Strecke", func(d: int) -> void: pick_map.emit(posmod(sel[2] + d, Catalog.MAPS.size())))
+	h = HBoxContainer.new()
+	h.add_theme_constant_override("separation", 16)
+	v.add_child(h)
+	map_pic.custom_minimum_size = Vector2(150, 116)
+	map_pic.draw.connect(_draw_outline)
+	h.add_child(map_pic)
+	map_text = _label(h, "", 25, CREAM, false)
+	map_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	map_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	side.hide()
+
+func show_choice(t: int, p: int, m: int, best: float) -> void:
+	sel = [t, p, m]
+	truck_name.text = Catalog.TRUCKS[t].name
+	truck_text.text = Catalog.TRUCKS[t].text
+	map_name.text = Catalog.MAPS[m].name
+	map_text.text = Catalog.MAPS[m].text + "\n" + ("Bestzeit " + fmt(best) if best > 0.0 else "Noch keine Bestzeit")
+	bars.queue_redraw()
+	map_pic.queue_redraw()
+	for b in swatches:
+		b.queue_redraw()
+
+func _draw_bars() -> void:
+	var names := ["Tempo", "Antritt", "Wendigkeit", "Halt"]
+	var vals: Array = Catalog.TRUCKS[sel[0]].bars
+	for i in 4:
+		var y := i * 28.0 + 14.0
+		bars.draw_string(_reg, Vector2(0, y + 8), names[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 24, CREAM)
+		var w := bars.size.x - 118.0
+		bars.draw_rect(Rect2(118, y - 5, w, 10), Color(CREAM, 0.2))
+		bars.draw_rect(Rect2(118, y - 5, w * vals[i], 10), Color("e0a52c"))
+
+func _draw_outline() -> void:
+	var m: int = sel[2]
+	if not _outlines.has(m):
+		var src: Array = Catalog.MAPS[m].points
+		var line := PackedVector2Array()
+		var n := src.size()
+		for i in n:
+			for k in 6:
+				var c: Vector2 = src[i]
+				var q := c.cubic_interpolate(src[(i + 1) % n], src[posmod(i - 1, n)], src[(i + 2) % n], k / 6.0)
+				line.append(Vector2((q.x + 350.0) / 700.0 * 150.0, (q.y + 270.0) / 540.0 * 116.0))
+		line.append(line[0])
+		_outlines[m] = line
+	map_pic.draw_polyline(_outlines[m], CREAM, 4.0, true)
+	map_pic.draw_circle(_outlines[m][0], 6.0, RED)
+
 func cb_text_toggle() -> bool:
 	var b: Button = panels["menu"].find_child("Ton", true, false)
 	var off := b.text == "Ton: an"
@@ -243,6 +372,7 @@ func cb_text_toggle() -> bool:
 func show_panel(id: String) -> void:
 	for k: String in panels:
 		panels[k].visible = k == id
+	side.visible = id == "menu"
 	race.visible = id in ["", "pause", "result"]
 	pad.visible = id == ""
 	touch_on = id == ""
@@ -257,6 +387,7 @@ func note(txt: String, sec := 4.0) -> void:
 
 func set_track(t: Track) -> void:
 	track = t
+	_map_pts.clear()
 	for i in range(0, t.pts.size(), 8):
 		_map_pts.append(_map_xy(t.pts[i]))
 	_map_pts.append(_map_pts[0])
@@ -305,7 +436,8 @@ func _draw_pad() -> void:
 		pad.draw_colored_polygon(PackedVector2Array([q + Vector2(14 * s, 0), q + Vector2(-8 * s, -17), q + Vector2(-8 * s, 17)]), CREAM)
 	pad.draw_circle(c + Vector2(steer * 110, 0), 50.0, CREAM if _steer_id >= 0 else Color(CREAM, 0.8))
 	for b: Array in [[_gas_c(), 98.0, gas, "Gas", Color("3f7f5f")], [_brake_c(), 76.0, brake, "Bremse", RED]]:
-		pad.draw_circle(b[0], b[1], b[4] if b[2] else Color(b[4], 0.72))
+		pad.draw_circle(b[0], b[1] + 5.0, Color(CREAM, 0.75))
+		pad.draw_circle(b[0], b[1], b[4] if b[2] else Color(b[4].darkened(0.08), 0.92))
 		var w := _bold.get_string_size(b[3], HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
 		pad.draw_string(_bold, b[0] + Vector2(-w / 2, 12), b[3], HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color.WHITE)
 

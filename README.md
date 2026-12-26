@@ -1,6 +1,6 @@
-# Holzlaster Rallye (MVP 0.1)
+# Holzlaster Rallye (MVP 0.2)
 
-LKW-Rennen auf Zeit im Low-Poly-Schwarzwald, Godot 4.7.1, GDScript, Android.
+LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 
 ## Starten
 - Godot 4.7.1 öffnen, Ordner importieren, F5.
@@ -10,8 +10,9 @@ LKW-Rennen auf Zeit im Low-Poly-Schwarzwald, Godot 4.7.1, GDScript, Android.
 ## Aufbau
 | Datei | Inhalt |
 |---|---|
+| `scripts/catalog.gd` | LKWs, Farben und Strecken mit allen Werten |
 | `scripts/truck_sim.gd` | Fahrphysik, alle Stellschrauben oben als Konstanten |
-| `scripts/track.gd` | Strecke (`POINTS`), Gelände, Wald |
+| `scripts/track.gd` | Gelände, Straße und Deko aus dem Streckeneintrag |
 | `scripts/truck.gd` | LKW-Modell, Klang, Anzeige des Mitspielers |
 | `scripts/net.gd` | Verbindung über WLAN/Hotspot |
 | `scripts/hud.gd` | Menüs und Touch-Steuerung |
@@ -20,6 +21,7 @@ LKW-Rennen auf Zeit im Low-Poly-Schwarzwald, Godot 4.7.1, GDScript, Android.
 ## Tests
 - `godot --headless -s tests/fahrverhalten.gd`
 - `godot --fixed-fps 60 --resolution 1280x720 -s tests/ablauf.gd`
+- `godot --headless -s tests/messung.gd` (Fahrwerte und Streckenprüfung)
 - `godot --headless -s tests/netz.gd -- --rolle=host` und parallel `--rolle=gast` (optional `--schlecht`)
 
 ## Bluetooth nachrüsten

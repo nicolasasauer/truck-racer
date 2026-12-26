@@ -3,7 +3,7 @@ class Flat extends Track:
 	func locate(_p): return Vector2(0,0)
 func _initialize():
 	var t=Flat.new(); root.add_child(t)
-	var t0=Time.get_ticks_msec(); t.build(); print("Aufbau ms ",Time.get_ticks_msec()-t0)
+	var t0=Time.get_ticks_msec(); t.build(Catalog.MAPS[0]); print("Aufbau ms ",Time.get_ticks_msec()-t0)
 	t.solids.clear(); t.grid_h.fill(0); TruckSim.new()
 	for c in [["Vollgas gerade",0,1,0,12],["70 km/h Vollbremsung",70,0,1,5],["60 Kurve voll Gas",60,1,0,5,1.0],["60 Kurve bremsen",60,0,1,4,1.0],["60 Kurve halb Gas",60,.5,0,5,0.5],["60 Kurve rollen",60,0,0,5,1.0],["80 Slalom",80,.5,0,6,2.0],["30 enge Kurve",30,.4,0,8,1.0],["rueckwaerts gerade",0,0,1,8],["rueckwaerts Lenkung",0,0,1,10,0.3]]:
 		var s=TruckSim.new(); s.track=t; s.place(Vector2(-60,221),0.0)

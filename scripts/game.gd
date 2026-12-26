@@ -4,10 +4,20 @@ extends Node3D
 enum S { MENU, LOBBY, COUNT, RACE, DONE }
 
 const START_S := -14.0
-const PAINT := [Color("b8452f"), Color("2f6f8f")]
 
 var state := S.MENU
-var track := Track.new()
+var track: Track
+var tracks := {}          # schon gebaute Strecken
+var env := Environment.new()
+var snow := CPUParticles3D.new()
+var truck_i := 0
+var paint_i := 0
+var map_i := 0
+var bests := {}
+var rival_paint := Color.WHITE
+var orbit := 0.6
+var _want_map := -1
+var _want_t := 0.0
 var me := Truck.new()
 var rival: Truck
 var net := Net.new()
@@ -35,18 +45,37 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		_args[a.get_slice("=", 0)] = a.get_slice("=", 1)
 	_environment()
-	add_child(track)
-	track.build()
-	add_child(me)
-	me.setup(track, PAINT[0])
 	add_child(cam)
 	add_child(_beep)
 	add_child(net)
 	add_child(hud)
-	hud.set_track(track)
 	var cf := ConfigFile.new()
 	if cf.load("user://bestzeit.cfg") == OK:
-		best = float(cf.get_value("strecke1", "zeit", 0.0))
+		for m in Catalog.MAPS:
+			bests[m.id] = float(cf.get_value(m.id, "zeit", 0.0))
+		truck_i = clampi(int(cf.get_value("wahl", "lkw", 0)), 0, Catalog.TRUCKS.size() - 1)
+		paint_i = clampi(int(cf.get_value("wahl", "farbe", 0)), 0, Catalog.PAINTS.size() - 1)
+		map_i = clampi(int(cf.get_value("wahl", "strecke", 0)), 0, Catalog.MAPS.size() - 1)
+	truck_i = int(_args.get("--truck", truck_i))
+	paint_i = int(_args.get("--farbe", paint_i))
+	map_i = int(_args.get("--map", map_i))
+	add_child(me)
+	_load_map(map_i)
+	me.setup(track, truck_i, Catalog.PAINTS[paint_i])
+	hud.pick_truck.connect(func(i: int) -> void:
+		truck_i = i
+		_show_choice())
+	hud.pick_paint.connect(func(i: int) -> void:
+		paint_i = i
+		_show_choice())
+	hud.pick_map.connect(func(i: int) -> void:
+		map_i = i
+		best = bests.get(Catalog.MAPS[i].id, 0.0)
+		_want_map = i
+		_want_t = 0.35
+		_show_choice(false))
+	hud.duo.connect(func() -> void: hud.show_panel("duo"))
+	net.profile_in.connect(_rival_profile)
 	hud.solo.connect(_begin)
 	hud.host.connect(_host)
 	hud.search.connect(_search)
@@ -92,23 +121,16 @@ func _ready() -> void:
 		_search()
 
 func _environment() -> void:
-	sun.rotation_degrees = Vector3(-38, -52, 0)
-	sun.light_color = Color("ffdfb0")
-	sun.light_energy = 1.0
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 95.0
 	sun.shadow_bias = 0.06
 	add_child(sun)
-	var e := Environment.new()
+	var e := env
 	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("d8cfc4")
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color("9fb4c8")
-	e.ambient_light_energy = 0.95
 	e.fog_enabled = true
 	e.fog_mode = Environment.FOG_MODE_DEPTH
-	e.fog_light_color = Color("d8cfc4")
 	e.fog_depth_begin = 60.0
 	e.fog_depth_end = 260.0
 	e.fog_density = 1.0
@@ -119,15 +141,81 @@ func _environment() -> void:
 	cam.fov = 42.0
 	cam.near = 1.0
 	cam.far = 300.0
+	# Schneefall rund um die Kamera
+	var fl := BoxMesh.new()
+	fl.size = Vector3.ONE * 0.13
+	var fm := StandardMaterial3D.new()
+	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fm.albedo_color = Color.WHITE
+	fl.material = fm
+	snow.mesh = fl
+	snow.amount = 220
+	snow.lifetime = 3.0
+	snow.preprocess = 3.0
+	snow.local_coords = false
+	snow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	snow.emission_box_extents = Vector3(28, 6, 28)
+	snow.direction = Vector3(0.4, -1, 0)
+	snow.initial_velocity_min = 3.0
+	snow.initial_velocity_max = 5.0
+	snow.gravity = Vector3.ZERO
+	snow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	snow.emitting = false
+	add_child(snow)
+
+## Strecke anzeigen; einmal gebaute Strecken bleiben im Speicher.
+func _load_map(i: int) -> void:
+	i = clampi(i, 0, Catalog.MAPS.size() - 1)
+	_want_map = -1
+	var m: Dictionary = Catalog.MAPS[i]
+	best = bests.get(m.id, 0.0)
+	if track and track.map.id == m.id:
+		return
+	if track:
+		remove_child(track)
+	if not tracks.has(i):
+		tracks[i] = Track.new()
+		tracks[i].build(m)
+	track = tracks[i]
+	add_child(track)
+	sun.rotation_degrees = m.sun
+	sun.light_color = Color(m.sun_col)
+	sun.light_energy = m.sun_e
+	env.background_color = Color(m.sky)
+	env.fog_light_color = Color(m.sky)
+	env.ambient_light_color = Color(m.amb)
+	env.ambient_light_energy = m.amb_e
+	snow.emitting = m.theme == "winter"
+	snow.visible = snow.emitting
+	if me.tractor.get_parent():
+		me.set_track(track)
+	if rival:
+		rival.set_track(track)
+	hud.set_track(track)
+
+func _show_choice(rebuild := true) -> void:
+	if rebuild:
+		me.set_model(truck_i, Catalog.PAINTS[paint_i])
+	hud.show_choice(truck_i, paint_i, map_i, best)
+	if not _args.has("--bot"):
+		_save("wahl", {"lkw": truck_i, "farbe": paint_i, "strecke": map_i})
+
+func _save(sec: String, vals: Dictionary) -> void:
+	var cf := ConfigFile.new()
+	cf.load("user://bestzeit.cfg")
+	for k: String in vals:
+		cf.set_value(sec, k, vals[k])
+	cf.save("user://bestzeit.cfg")
 
 func _menu() -> void:
 	net.close()
 	_drop_rival()
 	state = S.MENU
 	paused = false
-	hud.menu_best.text = "Bestzeit " + Hud.fmt(best) if best > 0.0 else "Eine Runde, so schnell du kannst."
+	_load_map(map_i)
+	_show_choice(false)
 	hud.show_panel("menu")
-	_line_up(0.0, 60.0)
+	_line_up(0.0, -22.0)
 
 func _drop_rival() -> void:
 	if rival:
@@ -135,6 +223,8 @@ func _drop_rival() -> void:
 		rival = null
 
 func _host() -> void:
+	if _want_map >= 0:
+		_load_map(_want_map)
 	state = S.LOBBY
 	hud.lobby_t.text = "Spiel eröffnet"
 	var ips := Net.local_ips()
@@ -156,13 +246,30 @@ func _search() -> void:
 
 func _connected() -> void:
 	_drop_rival()
-	rival = Truck.new()
-	add_child(rival)
-	rival.setup(track, PAINT[1], true)
+	hud.lobby_l.text = "Verbunden, tausche Auswahl aus …"
+	net.send_profile(truck_i, paint_i, map_i)
 	hud.lobby_t.text = "Verbunden"
 	hud.ip_box.hide()
+
+## Der Gastgeber bestimmt die Strecke, jeder seinen eigenen LKW.
+func _rival_profile(k: int, col: int, m: int) -> void:
+	if not net.is_host():
+		_load_map(m)
+		_line_up(0.0, -22.0)
+	col = clampi(col, 0, Catalog.PAINTS.size() - 1)
+	if col == paint_i:   # gleiche Farbe: Gegner bei mir anders anzeigen
+		col = (col + 1) % Catalog.PAINTS.size()
+	rival_paint = Catalog.PAINTS[col]
+	_drop_rival()
+	rival = Truck.new()
+	add_child(rival)
+	rival.setup(track, k, rival_paint, true)
+	var d := track.dir_at(-22.0)
+	rival.sim.place(track.point_at(-22.0) + Vector2(-d.y, d.x) * 4.0, d.angle())
 	hud.lobby_start.visible = net.is_host()
-	hud.lobby_l.text = "Der zweite Spieler ist da." if net.is_host() else "Warte, bis der andere Spieler startet …"
+	hud.lobby_l.text = "Gegner fährt: %s\nStrecke: %s" % [Catalog.TRUCKS[rival.kind].name, track.map.name]
+	if not net.is_host():
+		hud.lobby_l.text += "\nWarte, bis der andere Spieler startet …"
 	if _args.has("--host"):
 		get_tree().create_timer(1.0).timeout.connect(net.send_start)
 
@@ -175,6 +282,8 @@ func _line_up(side: float, s := START_S) -> void:
 	_camera(1.0)
 
 func _begin() -> void:
+	if _want_map >= 0:
+		_load_map(_want_map)
 	paused = false
 	state = S.COUNT
 	t_count = 3.99
@@ -213,14 +322,14 @@ func _bot() -> Vector3:
 	var lane := 0.0 if not net.active else (-2.3 if net.is_host() else 2.3)
 	var to := track.point_at(loc.x + look) + Vector2(-aim.y, aim.x) * lane - sm.p1
 	var ang := angle_difference(sm.a1, to.angle())
-	var want := atan(2.0 * 3.8 * sin(ang) / to.length()) * 1.5
-	var top := lerpf(TruckSim.STEER_LOW, TruckSim.STEER_HIGH, clampf(sm.speed / 26.0, 0.0, 1.0) ** 0.5)
+	var want := atan(2.0 * 3.8 * sin(ang) / to.length()) * 1.5 * (sm.front + sm.rear) / 3.8
+	var top := sm.max_steer()
 	var vmax := 30.0
 	for k in range(1, 9):
 		var a := loc.x + k * 8.0
 		var c := absf(angle_difference(track.dir_at(a - 6.0).angle(), track.dir_at(a + 6.0).angle())) / 12.0
-		var corner := sqrt(float(_args.get("--grip", "4.6")) / maxf(c, 0.002))
-		vmax = minf(vmax, sqrt(corner * corner + 2.0 * 2.6 * maxf(k * 8.0 - 8.0, 0.0)))
+		var corner := sqrt(float(_args.get("--grip", "4.6")) * track.grip / 0.95 / maxf(c, 0.002))
+		vmax = minf(vmax, sqrt(corner * corner + 2.0 * 2.6 * track.grip / 0.95 * maxf(k * 8.0 - 8.0, 0.0)))
 	var over := sm.speed - vmax
 	return Vector3(clampf(-over, 0, 1), clampf(over * 0.4, 0, 1), clampf(want / top, -1, 1))
 
@@ -232,10 +341,7 @@ func _physics_process(dt: float) -> void:
 	var st := 0.0
 	match state:
 		S.MENU, S.LOBBY:
-			var b := _bot()
-			thr = b.x * 0.75
-			brk = b.y
-			st = b.z
+			pass
 		S.COUNT:
 			t_count -= dt
 			var n := int(t_count)
@@ -265,10 +371,11 @@ func _physics_process(dt: float) -> void:
 					st = -1.0
 				if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
 					st = 1.0
-	if state != S.COUNT:
+	me.quiet = state in [S.MENU, S.LOBBY]
+	if state not in [S.COUNT, S.MENU, S.LOBBY]:
 		me.sim.parked = state == S.DONE
 		me.drive(dt, thr, brk, st)
-	if state in [S.RACE, S.MENU, S.LOBBY]:
+	if state == S.RACE:
 		_track_progress(dt, thr)
 	_shake = maxf(_shake * 0.88, minf(me.sim.hit * 0.09, 0.8))
 	_tick += 1
@@ -292,11 +399,6 @@ func _track_progress(dt: float, thr: float) -> void:
 		elif state == S.RACE:
 			hud.hint_l.text = "Abkürzung! Tippe auf „Auf die Strecke“."
 	stuck = stuck + dt if absf(me.sim.speed) < 0.6 and thr > 0.0 else 0.0
-	if state != S.RACE:
-		if stuck > 3.0 or not track.inside(me.sim.p1):
-			_line_up(0.0, 60.0)
-			stuck = 0.0
-		return
 	if stuck > 1.5:
 		hud.hint_l.text = "Festgefahren? Tippe auf „Auf die Strecke“."
 	if not track.inside(me.sim.p1):
@@ -315,9 +417,8 @@ func _finish() -> void:
 		print("ZIEL %.2f s, Laenge %.0f m" % [my_time, track.length])
 	elif record:
 		best = my_time
-		var cf := ConfigFile.new()
-		cf.set_value("strecke1", "zeit", best)
-		cf.save("user://bestzeit.cfg")
+		bests[track.map.id] = best
+		_save(track.map.id, {"zeit": best})
 	hud.hint_l.text = ""
 	net.send_finish(my_time)
 	hud.res_t.text = "Neue Bestzeit!" if record else "Im Ziel"
@@ -341,12 +442,23 @@ func _hud_update() -> void:
 	hud.time_l.text = Hud.fmt(my_time if state == S.DONE else t_race)
 	hud.speed_l.text = str(int(absf(me.sim.speed) * 3.6))
 	hud.gear_l.text = "km/h\n" + ("R" if me.sim.speed < -0.8 else "Gang %d" % me.gear)
-	hud.dots = [[me.sim.p1, PAINT[0]]]
+	hud.dots = [[me.sim.p1, Catalog.PAINTS[paint_i]]]
 	if rival:
-		hud.dots.push_front([rival.sim.p1, PAINT[1]])
+		hud.dots.push_front([rival.sim.p1, rival_paint])
 
 func _camera(k: float) -> void:
 	var sm := me.sim
+	if state in [S.MENU, S.LOBBY]:
+		# Ausstellung: langsam um den LKW kreisen
+		var o := sm.p1.lerp(sm.p2, 0.45)
+		var h := track.height(o)
+		var view := get_viewport().get_visible_rect().size
+		var at := o + Vector2.from_angle(orbit) * 17.5 * clampf(2.17 / view.x * view.y, 1.0, 1.25)
+		cam_pos = Vector3(at.x, maxf(h + 4.6, track.height(at) + 1.6), at.y)
+		cam.position = cam_pos
+		cam.look_at(Vector3(o.x, h + 1.5, o.y))
+		RenderingServer.global_shader_parameter_set("truck_pos", Vector3(o.x, h + 1.5, o.y))
+		return
 	var v := sm.v1
 	var ang := sm.a1
 	if sm.speed > 4.0:
@@ -358,9 +470,7 @@ func _camera(k: float) -> void:
 	var ground := track.height(c)
 	var back := 23.0 + sp * 6.0
 	var target := c + f * (3.0 + sp * 9.0)
-	var side := Vector2(-f.y, f.x) * (-7.0 if state in [S.MENU, S.LOBBY] else 0.0)
-	target += side
-	var want := Vector3(c.x - f.x * back + side.x, ground + 14.5 + sp * 2.5, c.y - f.y * back + side.y)
+	var want := Vector3(c.x - f.x * back, ground + 14.5 + sp * 2.5, c.y - f.y * back)
 	cam_pos = want if k >= 1.0 else Vector3(want.x, lerpf(cam_pos.y, want.y, k * 1.5), want.z)
 	cam.position = cam_pos + Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake
 	cam.look_at(Vector3(target.x, cam_pos.y - 14.5 - sp * 2.5 + 1.0, target.y))
@@ -369,6 +479,14 @@ func _camera(k: float) -> void:
 func _process(dt: float) -> void:
 	if _args.has("--shots"):
 		_test_shots()
+	orbit = fposmod(orbit + dt * 0.22, TAU)
+	if _want_map >= 0:
+		_want_t -= dt
+		if _want_t <= 0.0:
+			_load_map(_want_map)
+			_line_up(0.0, -22.0)
+	if snow.visible:
+		snow.position = cam.position - cam.basis.z * 22.0 + Vector3(0, 6, 0)
 	if rival:
 		rival.fade_near(me.sim)
 	_camera(1.0 - exp(-dt * 2.6))
