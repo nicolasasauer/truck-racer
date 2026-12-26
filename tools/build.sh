@@ -4,6 +4,7 @@
 # Immer denselben Keystore benutzen, sonst lehnt Android das Update ab.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+tools/bt_build.sh
 VERSION=$1; OUT=$2
 BUILD=$(( $(grep -oP 'BUILD := \K\d+' scripts/build_info.gd) + 1 ))
 sed -i "s/VERSION := .*/VERSION := \"$VERSION\"/; s/BUILD := .*/BUILD := $BUILD/; s/DATE := .*/DATE := \"$(TZ=Europe/Berlin date +%d.%m.%Y)\"/" scripts/build_info.gd
