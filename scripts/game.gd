@@ -153,10 +153,10 @@ func _ready() -> void:
 	hud.scan_stop.connect(func() -> void:
 		scanner.stop()
 		_search())
-	scanner.found.connect(func(ips: PackedStringArray) -> void:
+	scanner.found.connect(func(id: int, ips: PackedStringArray) -> void:
 		_search()
 		hud.lobby_l.text = "Code erkannt, verbinde …"
-		net.join_any(ips))
+		net.join_code(id, ips))
 	scanner.trouble.connect(func(m: String) -> void:
 		_search()
 		hud.lobby_l.text = m)
@@ -449,7 +449,7 @@ func _lobby_reconnect() -> void:
 func _lobby_text() -> void:
 	if rival == null:
 		return
-	hud.lobby_t.text = "Verbunden"
+	hud.lobby_t.text = "Verbunden über Bluetooth" if net.over_bt else "Verbunden"
 	var t := "Mitfahrer: %s" % Catalog.TRUCKS[rival_truck].name
 	t += {S.COUNT: ", fährt noch", S.RACE: ", fährt noch", S.DONE: ", im Ziel"}.get(rival_state, ", bereit")
 	t += "\nStrecke: %s\nKollision: %s" % [Catalog.MAPS[map_i if net.is_host() else host_map].name, "an" if bump else "aus"]
@@ -557,16 +557,15 @@ func _host() -> void:
 func _wait_for_guest(msg: String) -> void:
 	hud.lobby_t.text = "Spiel eröffnet"
 	var ips := Net.local_ips()
-	hud.lobby_l.text = "Beide Geräte müssen im selben WLAN oder Hotspot sein.\n" + msg
-	hud.lobby_l.text += "\nDeine IP: " + ", ".join(ips) if ips.size() else "\nKein WLAN gefunden. Schalte WLAN oder Hotspot ein."
+	hud.lobby_l.text = "Verbindung über WLAN, Hotspot oder Bluetooth.\n" + msg
+	hud.lobby_l.text += "\nDeine IP: " + ", ".join(ips) if ips.size() else ("\nKein WLAN gefunden. Schalte WLAN oder Hotspot ein." if net.bt.ready() == BtLink.NO else "\nKein WLAN, Bluetooth reicht aber.")
 	hud.show_lobby(false, true, false)
-	if ips.size():
-		hud.show_qr(QR.pack(ips))
+	hud.show_qr(QR.pack(net.bt_id, ips))
 
 func _search() -> void:
 	state = S.LOBBY
 	hud.lobby_t.text = "Spiel suchen"
-	hud.lobby_l.text = "Suche im WLAN …\nSchneller geht es mit dem QR-Code oder der IP vom anderen Gerät."
+	hud.lobby_l.text = "Suche im WLAN und über Bluetooth …\nSchneller geht es mit dem QR-Code oder der IP vom anderen Gerät."
 	hud.show_lobby(false, false, Scanner.possible())
 	net.search()
 
@@ -965,6 +964,7 @@ func _process(dt: float) -> void:
 		rain.position = cam.position - cam.basis.z * 20.0 + Vector3(0, 6, 0)
 	if foe:
 		foe.fade_near(me.sim)
+	hud.show_bt(net.bt_note if state == S.LOBBY and not net.active else "")
 	if snow.visible:
 		snow.position = cam.position - cam.basis.z * 22.0 + Vector3(0, 6, 0)
 	if rival:

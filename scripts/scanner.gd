@@ -2,7 +2,7 @@ class_name Scanner
 extends Node
 ## Liest QR-Codes mit der Handykamera. Bild -> kleiner Viewport -> QR.decode im Hintergrund.
 
-signal found(ips: PackedStringArray)
+signal found(id: int, ips: PackedStringArray)
 signal trouble(msg: String)
 
 var view := SubViewport.new()     # auch als Vorschau nutzbar
@@ -108,10 +108,10 @@ func _process(dt: float) -> void:
 	if _task >= 0 and WorkerThreadPool.is_task_completed(_task):
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
-		var ips := QR.unpack(_result)
-		if _on and ips.size() > 0:
+		var code := QR.unpack(_result)
+		if _on and code.size() > 0:
 			stop()
-			found.emit(ips)
+			found.emit(code[0], code[1])
 			return
 	if not _on:
 		return

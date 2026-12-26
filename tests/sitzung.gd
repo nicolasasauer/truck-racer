@@ -32,12 +32,17 @@ func racing() -> bool: return g.state == 3
 func _initialize() -> void:
 	role = OS.get_cmdline_user_args()[0].get_slice("=", 1)
 	Engine.max_fps = 60
-	g = load("res://main.tscn").instantiate(); root.add_child(g); run.call_deferred()
+	g = load("res://main.tscn").instantiate(); root.add_child(g)
+	if "--funk" in OS.get_cmdline_user_args():   # kein WLAN, nur nachgebildetes Bluetooth
+		g.net.bt = load("res://tests/funk.gd").new()
+		g.net.no_lan = true
+	run.call_deferred()
 func run() -> void:
 	var host := role == "host"
 	g._args["--bot"] = ""
 	g.map_i = 0; g.truck_i = 0; g.paint_i = 0 if host else 1; g._load_map(0); g._show_choice()
 	await wait(0.3)
+	if g.net.no_lan and host: g.net.bt_id = 7
 	if host: g._host()
 	else: g._search()
 	check("Verbunden", await until(func(): return g.net.active and g.rival != null, 16))
@@ -87,7 +92,9 @@ func run() -> void:
 	if not host:
 		g._pause(); await wait(0.1); press("Verbindung trennen")
 		check("Gast im Menü", g.state == 0 and not g.net.session())
-		await wait(3.0); g._search(); g.net.join_any(PackedStringArray(["127.0.0.1"]))
+		await wait(3.0); g._search()
+		if g.net.no_lan: g.net.join_code(7, PackedStringArray())
+		else: g.net.join_any(PackedStringArray(["127.0.0.1"]))
 	else:
 		check("Host merkt Trennung", await until(func(): return not g.net.active, 8))
 		g._pause(); await wait(0.1); press("Zur Lobby")
