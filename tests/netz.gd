@@ -71,6 +71,7 @@ func run() -> void:
 		var end := Time.get_ticks_msec() + 30000
 		while Time.get_ticks_msec() < end:
 			await physics_frame
+			if g.rival == null: break   # der andere ist schon fertig
 			var gp: float = g.me.sim.gap_to(g.rival.sim)
 			low = minf(low, gp); n += 1
 			if gp < 0.0: hits += 1

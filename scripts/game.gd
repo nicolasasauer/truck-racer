@@ -557,7 +557,7 @@ func _wait_for_guest(msg: String) -> void:
 	hud.lobby_t.text = "Spiel eröffnet"
 	var ips := Net.local_ips()
 	hud.lobby_l.text = "Verbindung über WLAN, Hotspot oder Bluetooth.\n" + msg
-	hud.lobby_l.text += "\nDeine IP: " + ", ".join(ips) if ips.size() else "\nKein WLAN, das ist mit Bluetooth in Ordnung."
+	hud.lobby_l.text += "\nDeine IP: " + ", ".join(ips) if ips.size() else ("\nKein WLAN gefunden. Schalte WLAN oder Hotspot ein." if net.bt.ready() == BtLink.NO else "\nKein WLAN, Bluetooth reicht aber.")
 	hud.show_lobby(false, true, false)
 	hud.show_qr(QR.pack(net.bt_id, ips))
 

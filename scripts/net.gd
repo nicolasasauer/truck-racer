@@ -339,7 +339,8 @@ func join_code(id: int, ips: PackedStringArray) -> void:
 	bt_id = id
 	last_ip = ""
 	_seek_bt("scan")
-	if ips.is_empty() or local_ips().is_empty():
+	# Ohne eigenes WLAN gleich nur Bluetooth, sofern das hier überhaupt geht
+	if ips.is_empty() or (local_ips().is_empty() and bt.ready() != BtLink.NO):
 		_mode = "bt"
 		_until = _now() + 25.0
 	else:
