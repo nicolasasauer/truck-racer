@@ -48,6 +48,8 @@ var w2 := 0.0
 var steer := 0.0       # aktueller Lenkwinkel
 var speed := 0.0       # m/s längs
 var slip := 0.0        # 0..1 Rutschen der Hinterachsen
+var hit_z := 0.0       # wo es den Auflieger traf (Modell-z, vorne negativ)
+var hit_v := Vector2.ZERO  # Tempo des Aufliegers direkt vor dem Aufprall
 var hit := 0.0         # Stärke des letzten Aufpralls (wird vom Truck gelesen)
 var braking := false
 var offroad := false
@@ -150,6 +152,7 @@ func _limit(beta: float, w: float, top: float) -> float:
 
 func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 	var before := v1
+	var before2 := v2
 	steer_want = steer_in
 	var h := dt / SUB
 	offroad = track.locate(p1).y > Track.HALF_WIDTH + 1.0
@@ -243,7 +246,10 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 		a1 += w1 * h
 		p2 += v2 * h
 		a2 += w2 * h
+	var hit0 := hit
 	_collide()
+	if hit > hit0:
+		hit_v = before2
 	# Nach Unfällen Zugmaschine und Auflieger sofort wieder zusammenführen
 	var pull := trailer_pos() - p2
 	if pull.length() > 0.04:
@@ -291,7 +297,9 @@ func _circle(first: bool, off: float, rad: float) -> void:
 				if vn < 0.0:
 					var rn := r.cross(n)
 					var j := -1.25 * vn / (1.0 / m + rn * rn / i)
-					hit = maxf(hit, -vn)
+					if -vn > hit:
+						hit = -vn
+						hit_z = -off if not first else -pin
 					if first:
 						v1 += n * j / m
 						w1 += rn * j / i
@@ -363,7 +371,10 @@ func collide_truck(o: TruckSim) -> void:
 			var j := -1.15 * vn / (1.0 / ma + 1.0 / mb + na * na / ia + nb * nb / ib)
 			var t := rel - n * vn
 			var imp := n * j - t.limit_length(1.0) * j * 0.15   # etwas Reibung beim Entlangschrammen
-			hit = maxf(hit, -vn * 0.7)
+			if -vn * 0.7 > hit:
+				hit = -vn * 0.7
+				hit_v = v2
+				hit_z = -ra.dot(Vector2.from_angle(a2)) if i == 1 else -pin
 			if i == 0:
 				v1 += imp / ma
 				w1 += ra.cross(imp) / ia
