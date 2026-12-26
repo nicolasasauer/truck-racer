@@ -1,0 +1,9 @@
+.godot/
+*.keystore
+*.jks
+*.apk
+*.apk.idsig
+*.aab
+*.exe
+*.dex
+/build/
