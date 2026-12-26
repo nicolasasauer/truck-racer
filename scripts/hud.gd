@@ -4,6 +4,16 @@ extends CanvasLayer
 
 signal solo
 signal duo
+signal campaign
+signal bump(on: bool)
+signal scan
+signal scan_stop
+signal lobby
+signal pick_stage(i: int)
+signal go_stage
+signal brief_back
+signal gearbox(manual: bool)
+signal shift(d: int)
 signal pick_truck(i: int)
 signal pick_paint(i: int)
 signal pick_map(i: int)
@@ -26,6 +36,7 @@ const RED := Color("c5402e")
 var steer := 0.0
 var gas := false
 var brake := false
+var drift := false
 var touch_on := false
 
 var _bold: Font = load("res://fonts/bold.woff2")
@@ -39,9 +50,45 @@ var time_l: Label
 var best_l: Label
 var speed_l: Label
 var gear_l: Label
+var load_l: Label
+var rpm_c := Control.new()
+var rpm := 0.0
+var manual := false
+var shift_box := VBoxContainer.new()
+var keys := not OS.has_feature("mobile")   # PC: Tastatur statt Touch-Knöpfe
+var chap := 0
+var stars: Array = []
+var chap_name: Label
+var chap_text: Label
+var chap_stars: Label
+var stage_btns: Array[Button] = []
+var camp_info: Label
+var brief_t: Label
+var brief_l: Label
+var brief_goal: Label
+var brief_go: Button
+var brief_back_b: Button
+var res_stars := Control.new()
+var res_star_n := -1
+var res_next: Button
+var lobby_camp: Button
+var lobby_scan: Button
+var lobby_bump: Button
+var lobby_back: Button
+var map_card: Control
+var linked := false      # in der Lobby mit jemandem verbunden
+var bump_b: Button
+var bump_on := true
+var qr_card := PanelContainer.new()
+var qr_c := Control.new()
+var qr_m := PackedByteArray()
+var scan_pic := TextureRect.new()
+var scan_l: Label
 var big_l: Label
 var hint_l: Label
 var note_l: Label
+var reset_b: Button
+var version_l: Label
 var lobby_t: Label
 var lobby_l: Label
 var ip_box: HBoxContainer
@@ -173,17 +220,38 @@ func _build_race() -> void:
 	_at(speed_l, 0, 0, 32, 112, 120, 80)
 	gear_l = _label(race, "", 28)
 	_at(gear_l, 0, 0, 122, 120, 160, 70)
+	load_l = _label(race, "", 28)
+	_at(load_l, 0, 0, 34, 190, 340, 40)
+	rpm_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_at(rpm_c, 0, 0, 34, 232, 210, 16)
+	rpm_c.draw.connect(func() -> void:
+		if not manual:
+			return
+		rpm_c.draw_rect(Rect2(0, 0, 200, 14), Color(INK, 0.7))
+		rpm_c.draw_rect(Rect2(110, 0, 71, 14), Color("3f7f5f", 0.8))
+		rpm_c.draw_rect(Rect2(181, 0, 19, 14), Color(RED, 0.9))
+		rpm_c.draw_rect(Rect2(clampf(rpm / 1.05, 0, 1) * 194.0, -4, 6, 22), CREAM))
+	race.add_child(rpm_c)
+	# Hoch/Runter für Touch bei Handschaltung
+	_at(shift_box, 0, 1, 24, -400, 90, 180)
+	shift_box.add_theme_constant_override("separation", 12)
+	race.add_child(shift_box)
+	for d: int in [1, -1]:
+		var b := _button(shift_box, "+" if d > 0 else "–", func() -> void: shift.emit(d))
+		b.name = "GangHoch" if d > 0 else "GangRunter"
+		b.custom_minimum_size = Vector2(84, 80)
+		b.add_theme_font_size_override("font_size", 44)
 	map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_at(map, 1, 0, -236, 16, 210, 170)
 	map.draw.connect(_draw_map)
 	race.add_child(map)
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 12)
-	_at(bar, 1, 0, -620, 16, 360, 60)
+	_at(bar, 1, 0, -700, 16, 440, 60)
 	bar.alignment = BoxContainer.ALIGNMENT_END
 	race.add_child(bar)
 	_button(bar, "Pause", func() -> void: pause.emit())
-	_button(bar, "Auf die Strecke", func() -> void: reset.emit())
+	reset_b = _button(bar, "Auf die Strecke", func() -> void: reset.emit())
 
 func _panel(id: String, left := false) -> VBoxContainer:
 	var pc := PanelContainer.new()
@@ -208,16 +276,20 @@ func _build_panels() -> void:
 	t.add_theme_constant_override("line_spacing", -16)
 	v.custom_minimum_size.x = 300
 	_button(v, "Solo fahren", func() -> void: solo.emit(), true)
+	_button(v, "Kampagne", func() -> void: campaign.emit())
 	_button(v, "Zu zweit", func() -> void: duo.emit())
+	var gb := _button(v, "Automatik", func() -> void: gearbox.emit(not manual))
+	gb.name = "Schaltung"
 	_button(v, "Ton: an", func() -> void: mute.emit(cb_text_toggle())).name = "Ton"
 	_build_choice()
 
 	v = _panel("duo", true)
 	_label(v, "Zu zweit", 56)
-	var info := _label(v, "Verbindet beide Handys mit demselben WLAN oder einem Hotspot. Wer eröffnet, bestimmt die Strecke.", 27, CREAM, false)
+	var info := _label(v, "Beide Geräte müssen im selben WLAN oder Hotspot sein, Handy und PC gemischt geht auch. Wer eröffnet, bestimmt Strecke und Kollision.", 27, CREAM, false)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(v, "Spiel eröffnen", func() -> void: host.emit(), true)
 	_button(v, "Spiel beitreten", func() -> void: search.emit())
+	bump_b = _button(v, "Kollision: an", func() -> void: bump.emit(not bump_on))
 	_button(v, "Zurück", func() -> void: cancel.emit())
 
 	v = _panel("lobby", true)
@@ -225,31 +297,190 @@ func _build_panels() -> void:
 	lobby_l = _label(v, "", 27, CREAM, false)
 	lobby_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lobby_start = _button(v, "Rennen starten", func() -> void: start_race.emit(), true)
+	lobby_bump = _button(v, "Kollision: an", func() -> void: bump.emit(not bump_on))
+	lobby_camp = _button(v, "Kampagne zu zweit", func() -> void: campaign.emit())
+	lobby_scan = _button(v, "QR-Code scannen", func() -> void: scan.emit(), true)
 	ip_box = HBoxContainer.new()
 	v.add_child(ip_box)
 	ip_edit = LineEdit.new()
-	ip_edit.placeholder_text = "IP des anderen Handys"
+	ip_edit.placeholder_text = "IP des anderen Geräts"
 	ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ip_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL
 	ip_box.add_child(ip_edit)
 	_button(ip_box, "Verbinden", func() -> void: join.emit(ip_edit.text.strip_edges().replace(",", ".")))
-	_button(v, "Zurück", func() -> void: cancel.emit())
+	lobby_back = _button(v, "Zurück", func() -> void: cancel.emit())
 
 	v = _panel("pause")
 	_label(v, "Pause", 56)
 	_button(v, "Weiter", func() -> void: resume.emit(), true)
 	_button(v, "Neu starten", func() -> void: again.emit()).name = "Neu"
-	_button(v, "Zum Menü", func() -> void: to_menu.emit())
+	_button(v, "Zur Lobby", func() -> void: lobby.emit()).name = "Lobby"
+	_button(v, "Zum Menü", func() -> void: to_menu.emit()).name = "Raus"
 
 	v = _panel("result")
 	res_t = _label(v, "", 56)
+	res_stars.custom_minimum_size = Vector2(0, 62)
+	res_stars.draw.connect(func() -> void: _draw_stars(res_stars, res_star_n, 27.0))
+	v.add_child(res_stars)
 	res_l = _label(v, "", 32, CREAM, false)
+	res_next = _button(v, "Weiter", func() -> void: campaign.emit(), true)
 	res_again = _button(v, "Nochmal", func() -> void: again.emit(), true)
-	_button(v, "Zum Menü", func() -> void: to_menu.emit())
+	_button(v, "Zur Lobby", func() -> void: lobby.emit()).name = "Lobby"
+	_button(v, "Zum Menü", func() -> void: to_menu.emit()).name = "Raus"
 
+	# QR-Code des Gastgebers, rechts groß im Bild
+	qr_card.add_theme_stylebox_override("panel", _box(Color.WHITE, 16, 28, 28))
+	qr_card.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	qr_card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	qr_card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	qr_card.offset_right = -60
+	var qv := VBoxContainer.new()
+	qr_card.add_child(qv)
+	qr_c.custom_minimum_size = Vector2(420, 420)
+	qr_c.draw.connect(func() -> void:
+		var u := 20.0
+		for i in qr_m.size():
+			if qr_m[i]:
+				qr_c.draw_rect(Rect2((i % QR.N) * u, (i / QR.N) * u, u + 0.5, u + 0.5), Color.BLACK))
+	qv.add_child(qr_c)
+	var ql := _label(qv, "Mit dem anderen Handy scannen", 28, INK, true)
+	ql.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(qr_card)
+	qr_card.hide()
+	v = _panel("scan")
+	v.custom_minimum_size.x = 640
+	scan_l = _label(v, "", 28, CREAM, false)
+	scan_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	scan_pic.custom_minimum_size = Vector2(640, 440)
+	scan_pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scan_pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	v.add_child(scan_pic)
+	_button(v, "Zurück", func() -> void: scan_stop.emit())
+	_build_campaign()
+
+	version_l = _label(root, "Version %s · Build %d · %s" % [BuildInfo.VERSION, BuildInfo.BUILD, BuildInfo.DATE], 22, CREAM, false)
+	_at(version_l, 0.5, 1, -250, -38, 500, 30)
+	version_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	note_l = _label(root, "", 28)
 	_at(note_l, 0.5, 1, -400, -150, 800, 40)
 	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+func _draw_stars(c: Control, n: int, r: float) -> void:
+	for i in 3:
+		var o := Vector2(r + i * r * 2.3, c.size.y / 2)
+		var p := PackedVector2Array()
+		for k in 10:
+			p.append(o + Vector2.UP.rotated(k * TAU / 10) * (r if k % 2 == 0 else r * 0.45))
+		c.draw_colored_polygon(p, Color("e0a52c") if i < n else Color(CREAM, 0.22))
+
+func _build_campaign() -> void:
+	var v := _panel("campaign")
+	v.custom_minimum_size.x = 860
+	v.add_theme_constant_override("separation", 10)
+	chap_name = _picker(v, "Kapitel", func(d: int) -> void: show_campaign(posmod(chap + d, Campaign.CHAPTERS.size()), stars))
+	chap_text = _label(v, "", 28, CREAM, false)
+	chap_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	chap_text.custom_minimum_size.y = 72
+	for k in 3:
+		var b := _button(v, "", func() -> void: pick_stage.emit(chap * 3 + k))
+		b.name = "Etappe%d" % k
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size.y = 72
+		b.draw.connect(func() -> void:
+			if b.disabled:
+				return
+			var n: int = stars[chap * 3 + k] if stars.size() > chap * 3 + k else 0
+			for i in 3:
+				var o := Vector2(b.size.x - 130 + i * 46, b.size.y / 2)
+				var p := PackedVector2Array()
+				for q in 10:
+					p.append(o + Vector2.UP.rotated(q * TAU / 10) * (19.0 if q % 2 == 0 else 8.5))
+				b.draw_colored_polygon(p, Color("d08f12") if i < n else Color(INK, 0.18)))
+		stage_btns.append(b)
+	camp_info = _label(v, "", 26, CREAM, false)
+	_button(v, "Zurück", func() -> void: brief_back.emit()).name = "KampagneZurueck"
+	v = _panel("brief")
+	v.custom_minimum_size.x = 680
+	brief_t = _label(v, "", 52)
+	brief_l = _label(v, "", 30, CREAM, false)
+	brief_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	brief_goal = _label(v, "", 30, Color("f0c25a"), false)
+	brief_go = _button(v, "Los geht’s", func() -> void: go_stage.emit(), true)
+	brief_back_b = _button(v, "Zurück", func() -> void: campaign.emit())
+
+func unlocked(c: int) -> bool:
+	if c == 0:
+		return true
+	var n := 0
+	for k in 3:
+		n += int(stars[(c - 1) * 3 + k])
+	return n >= Campaign.NEED and unlocked(c - 1)
+
+func show_campaign(c: int, st: Array) -> void:
+	chap = c
+	stars = st
+	var ch: Dictionary = Campaign.CHAPTERS[c]
+	var open := unlocked(c)
+	chap_name.text = "%s · %s" % [ch.year, ch.title]
+	chap_text.text = ch.text if open else "Noch verschlossen. Sammle im vorigen Kapitel %d Sterne." % Campaign.NEED
+	var sum := 0
+	for s in st:
+		sum += int(s)
+	camp_info.text = "%d von %d Sternen" % [sum, st.size() * 3]
+	for k in 3:
+		var i := c * 3 + k
+		var s: Dictionary = Campaign.stage(i)
+		stage_btns[k].disabled = not open
+		stage_btns[k].text = "%d.  %s   (%s)" % [k + 1, s.title, Campaign.goal_name(i)]
+		stage_btns[k].queue_redraw()
+	show_panel("campaign")
+
+func show_qr(text: String) -> void:
+	qr_m = QR.encode(text)
+	qr_c.queue_redraw()
+	qr_card.show()
+
+func show_brief(i: int, can_start: bool) -> void:
+	var s: Dictionary = Campaign.stage(i)
+	brief_t.text = s.title
+	brief_l.text = s.text + "\n\n%s%s · %s · %s" % [Catalog.MAPS[s.map].name, " rückwärts" if s.rev else "", {"klar": "klares Wetter", "nebel": "Nebel", "regen": "nass und rutschig", "nacht": "Nacht", "abend": "Abendsonne"}[s.sky], Catalog.TRUCKS[s.truck].name]
+	brief_goal.text = Campaign.goal_text(i)
+	brief_go.visible = can_start
+	brief_back_b.visible = can_start
+	show_panel("brief")
+
+func show_penalty(s: int) -> void:
+	reset_b.text = "Auf die Strecke +%d s" % s
+
+func show_bump(on: bool) -> void:
+	bump_on = on
+	bump_b.text = "Kollision: an" if on else "Kollision: aus"
+	lobby_bump.text = bump_b.text
+
+## Knöpfe in Pause und Ergebnis: Mit laufender Sitzung bleibt man zusammen
+func show_session(on: bool) -> void:
+	for id: String in ["pause", "result"]:
+		panels[id].find_child("Lobby", true, false).visible = on
+		panels[id].find_child("Raus", true, false).text = "Verbindung trennen" if on else "Zum Menü"
+
+## Lobby je nach Lage: wartend/suchend (linked = false) oder verbunden
+func show_lobby(is_linked: bool, is_host: bool, can_scan: bool) -> void:
+	linked = is_linked
+	lobby_start.visible = linked
+	lobby_camp.visible = linked and is_host
+	lobby_bump.visible = linked and is_host
+	lobby_scan.visible = not linked and can_scan
+	ip_box.visible = not linked and not is_host
+	lobby_back.text = "Verbindung trennen" if linked else "Zurück"
+	map_card.visible = not linked or is_host
+	show_panel("lobby")
+	if linked:
+		qr_card.hide()
+
+func show_gearbox(m: bool) -> void:
+	manual = m
+	panels["menu"].find_child("Schaltung", true, false).text = "Handschaltung" if m else "Automatik"
+	shift_box.visible = m and not keys
 
 func _card(p: Node) -> VBoxContainer:
 	var pc := PanelContainer.new()
@@ -313,6 +544,7 @@ func _build_choice() -> void:
 			b.draw_circle(b.size / 2, 18.0, Catalog.PAINTS[i]))
 		swatches.append(b)
 	v = _card(side)
+	map_card = v.get_parent()
 	map_name = _picker(v, "Strecke", func(d: int) -> void: pick_map.emit(posmod(sel[2] + d, Catalog.MAPS.size())))
 	h = HBoxContainer.new()
 	h.add_theme_constant_override("separation", 16)
@@ -372,10 +604,16 @@ func cb_text_toggle() -> bool:
 func show_panel(id: String) -> void:
 	for k: String in panels:
 		panels[k].visible = k == id
-	side.visible = id == "menu"
+	if id == "menu":
+		map_card.show()
+	side.visible = id == "menu" or (id == "lobby" and linked)
+	version_l.visible = id in ["menu", "duo", "lobby"]
+	if id != "lobby":
+		qr_card.hide()
 	race.visible = id in ["", "pause", "result"]
-	pad.visible = id == ""
+	pad.visible = id == "" and not keys
 	touch_on = id == ""
+	shift_box.visible = manual and not keys and id == ""
 	if not touch_on:
 		_fingers.clear()
 		_steer_id = -1
@@ -414,6 +652,7 @@ func _process(_dt: float) -> void:
 		note_l.text = ""
 	if race.visible:
 		map.queue_redraw()
+		rpm_c.queue_redraw()
 		pad.queue_redraw()
 
 # --- Touch ------------------------------------------------------------------
@@ -423,6 +662,9 @@ func _gas_c() -> Vector2:
 
 func _brake_c() -> Vector2:
 	return Vector2(pad.size.x - 330, pad.size.y - 112)
+
+func _drift_c() -> Vector2:
+	return Vector2(pad.size.x - 116, pad.size.y - 330)
 
 func _steer_c() -> Vector2:
 	return Vector2(236, pad.size.y - 120)
@@ -435,7 +677,7 @@ func _draw_pad() -> void:
 		var q := c + Vector2(146 * s, 0)
 		pad.draw_colored_polygon(PackedVector2Array([q + Vector2(14 * s, 0), q + Vector2(-8 * s, -17), q + Vector2(-8 * s, 17)]), CREAM)
 	pad.draw_circle(c + Vector2(steer * 110, 0), 50.0, CREAM if _steer_id >= 0 else Color(CREAM, 0.8))
-	for b: Array in [[_gas_c(), 98.0, gas, "Gas", Color("3f7f5f")], [_brake_c(), 76.0, brake, "Bremse", RED]]:
+	for b: Array in [[_gas_c(), 98.0, gas, "Gas", Color("3f7f5f")], [_brake_c(), 76.0, brake, "Bremse", RED], [_drift_c(), 74.0, drift, "Drift", Color("c98a1e")]]:
 		pad.draw_circle(b[0], b[1] + 5.0, Color(CREAM, 0.75))
 		pad.draw_circle(b[0], b[1], b[4] if b[2] else Color(b[4].darkened(0.08), 0.92))
 		var w := _bold.get_string_size(b[3], HORIZONTAL_ALIGNMENT_LEFT, -1, 36).x
@@ -472,10 +714,17 @@ func _unhandled_input(e: InputEvent) -> void:
 func _update_touch() -> void:
 	gas = false
 	brake = false
+	drift = false
 	if _steer_id < 0:
 		steer = 0.0
 	for p: Vector2 in _fingers.values():
-		if p.distance_to(_gas_c()) - 98.0 < p.distance_to(_brake_c()) - 76.0:
+		var g := p.distance_to(_gas_c()) - 98.0
+		var b := p.distance_to(_brake_c()) - 76.0
+		var d := p.distance_to(_drift_c()) - 74.0
+		if d < g and d < b:   # Drift gibt gleichzeitig Gas: ein Daumen reicht
+			drift = true
+			gas = true
+		elif g < b:
 			gas = true
 		else:
 			brake = true

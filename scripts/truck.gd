@@ -11,6 +11,11 @@ const LIGHT := Color("fff0b8")
 const CHROME := Color("d5d8d8")
 
 var kind := 0
+var load_max := 14
+var load_left := 14
+var cargo: Cargo       # Ablage für herausfliegende Teile
+var _logs_n: Array[Node3D] = []
+var _spill := 0.0
 var quiet := false     # im Menü kein Motorlärm
 var sim := TruckSim.new()
 var track: Track
@@ -40,11 +45,19 @@ var _buf: Array[PackedFloat32Array] = []   # [Zeit, x, z, a1, a2, Tempo, Lenkung
 var _clock := 0.0      # Versatz zur Uhr des Mitspielers
 var _jitter := 0.0
 var _delay := 0.12
+var solid := false      # Mitspieler ist gerade ein festes Hindernis
+var jumped := false     # hat sich eben zurückgesetzt
+var _err := Vector2.ZERO
+var _err_a := Vector2.ZERO
+var _shown := Vector2.ZERO
+var _last_t := 0.0
 
 ## Modell tauschen (auch mehrfach, z. B. in der Auswahl im Menü)
 func set_model(k: int, paint: Color) -> void:
 	kind = clampi(k, 0, Catalog.TRUCKS.size() - 1)
 	sim.configure(Catalog.TRUCKS[kind])
+	load_max = Catalog.TRUCKS[kind].units
+	_logs_n.clear()
 	for n in [tractor, trailer]:
 		if n.get_parent():
 			n.queue_free()
@@ -56,6 +69,7 @@ func set_model(k: int, paint: Color) -> void:
 	_wheels.clear()
 	_dust.clear()
 	_build(paint)
+	refill()
 	sim.p2 = sim.trailer_pos()
 
 func set_track(t: Track) -> void:
@@ -64,9 +78,13 @@ func set_track(t: Track) -> void:
 	for d in _dust:
 		_dust_color(d)
 
+func refresh_dust() -> void:
+	for d in _dust:
+		_dust_color(d)
+
 func _dust_color(d: CPUParticles3D) -> void:
 	if track:
-		(d.mesh as SphereMesh).material.albedo_color = Color(track.map.dust)
+		(d.mesh as SphereMesh).material.albedo_color = track.dust
 
 func setup(t: Track, k: int, paint: Color, is_remote := false) -> void:
 	remote = is_remote
@@ -246,8 +264,10 @@ func _logs(lp: LowPoly, paint: Color) -> void:
 			var x := (q - (2.0 if row % 2 == 0 else 1.5)) * 0.45
 			var y := 1.74 + row * 0.42
 			var e := rng.randf_range(-0.3, 0.35)
-			lp.cyl(Vector3(x, y, -4.55), Vector3(x, y, 4.1 + e), 0.225, 0.2, 7,
+			var one := LowPoly.new()
+			one.cyl(Vector3(x, y, -4.55), Vector3(x, y, 4.1 + e), 0.225, 0.2, 7,
 				Color("8a5f42").lerp(Color("6c4a37"), rng.randf()), Color("e2b87f"))
+			_logs_n.append(_mesh(_body2, one.done(), _mat))
 
 func _tank(lp: LowPoly, paint: Color) -> void:
 	_frame(lp, paint)
@@ -339,10 +359,40 @@ func _build_dust() -> void:
 		_dust.append(d)
 		_dust_color(d)
 
-## Mitspieler durchscheinen lassen, solange beide LKWs ineinander stehen
-## (im MVP gibt es noch keine Kollision zwischen den Spielern).
+func refill() -> void:
+	load_left = load_max
+	_spill = 0.55   # das erste Teil fliegt früh
+	for n in _logs_n:
+		n.show()
+
+func load_percent() -> int:
+	return roundi(100.0 * load_left / load_max)
+
+## n Teile fliegen aus dem Auflieger, in die Richtung, in die er ausschwenkt.
+func lose(n: int) -> void:
+	n = mini(n, load_left)
+	for i in n:
+		load_left -= 1
+		if load_left < _logs_n.size():
+			_logs_n[load_left].hide()
+		if cargo == null:
+			continue
+		var f := Vector2.from_angle(sim.a2)
+		var side: float = signf(sim.swing) if absf(sim.swing) > 1.0 else [-1.0, 1.0].pick_random()
+		var z := randf_range(-2.5, sim.axle + 0.6)
+		if kind == 0:
+			z = 0.0
+		elif kind == 3:
+			z = sim.axle + 2.0
+		var base := Vector2(sim.v2.x, sim.v2.y) * 0.85
+		var out: Vector2 = Vector2(-f.y, f.x) * side * randf_range(2.0, 5.0) - f * (2.0 if kind == 3 else 0.0)
+		var xf := trailer.transform
+		xf.origin = xf * Vector3(side * randf_range(0.2, 1.0), randf_range(2.6, 3.3), z)
+		cargo.throw_out(kind, xf, Vector3(base.x + out.x, randf_range(3.5, 7.0), base.y + out.y))
+
+## Ohne Kollision scheint der andere LKW durch, solange beide ineinander stehen.
 func fade_near(o: TruckSim) -> void:
-	var near := 99.0
+	var near := 99.0 if not solid else 1e6
 	var mine := [sim.p1, sim.p2 + Vector2.from_angle(sim.a2) * 2.0, sim.p2 - Vector2.from_angle(sim.a2) * 2.0]
 	for q: Vector2 in [o.p1, o.p2 + Vector2.from_angle(o.a2) * 2.0, o.p2 - Vector2.from_angle(o.a2) * 2.0]:
 		for m: Vector2 in mine:
@@ -356,6 +406,14 @@ func fade_near(o: TruckSim) -> void:
 func drive(dt: float, thr: float, brk: float, st: float) -> void:
 	sim.step(dt, thr, brk, st)
 	throttle_vis = thr
+	# Je heftiger der Auflieger quer rutscht, desto mehr geht verloren
+	var wild := clampf((absf(sim.swing) - 3.0) / 9.0, 0.0, 1.0)
+	_spill += wild * wild * load_max * 0.17 * dt
+	if sim.hit > 6.0:
+		_spill += load_max * 0.06
+	if _spill >= 1.0:
+		lose(int(_spill))
+		_spill -= int(_spill)
 	if absf(sim.speed) > 1.0:
 		for o: float in [2.0, 0.0]:
 			if track.hit_posts(sim.p1 + Vector2.from_angle(sim.a1) * o * sim.front * 0.7, 1.7):
@@ -368,12 +426,24 @@ func _now() -> float:
 func state() -> PackedFloat32Array:
 	# Uhr der Simulation, nicht Echtzeit: Nach einem Ruckler rechnet Godot mehrere
 	# Schritte auf einmal, die sonst alle denselben Zeitstempel hätten.
-	return PackedFloat32Array([Engine.get_physics_frames() / 60.0, sim.p1.x, sim.p1.y, sim.a1, sim.a2, sim.speed, sim.steer])
+	return PackedFloat32Array([Engine.get_physics_frames() / 60.0, sim.p1.x, sim.p1.y, sim.a1, sim.a2, sim.speed, sim.steer, load_left, sim.loose])
 
 ## Zustand des Mitspielers. s[0] ist dessen Uhr: So bleibt die Bewegung auch dann
 ## gleichmäßig, wenn Pakete unregelmäßig ankommen oder fehlen (Bluetooth!).
+func has_data() -> bool:
+	return not _buf.is_empty()
+
+## Alte Positionen vergessen (neue Runde)
+func forget() -> void:
+	_buf.clear()
+	_err = Vector2.ZERO
+	_err_a = Vector2.ZERO
+	_last_t = 0.0
+	solid = false
+	jumped = false
+
 func push_state(s: PackedFloat32Array) -> void:
-	if s.size() != 7:
+	if s.size() != 9:
 		return
 	for f in s:
 		if not is_finite(f):
@@ -392,26 +462,67 @@ func push_state(s: PackedFloat32Array) -> void:
 func _play_remote(dt: float) -> void:
 	if _buf.is_empty():
 		return
+	while solid and _buf.size() > 2:
+		_buf.pop_front()
 	# Puffer: 2 Pakete Reserve plus gemessene Schwankung
 	_delay = lerpf(_delay, clampf(_jitter + 0.11, 0.11, 0.4), minf(dt, 1.0))
-	var t := _now() - _clock - _delay
-	while _buf.size() > 2 and _buf[1][0] <= t:
+	var t := _now() - _clock - (0.0 if solid else _delay)
+	while not solid and _buf.size() > 2 and _buf[1][0] <= t:
 		_buf.pop_front()
 	var a: PackedFloat32Array = _buf[0]
 	var b: PackedFloat32Array = _buf[1] if _buf.size() > 1 else a
 	var span := maxf(b[0] - a[0], 0.03)
-	var k := clampf((t - a[0]) / span, 0.0, 1.0 + 0.2 / span)
+	var k := clampf((t - a[0]) / span, 0.0, 1.0 + (0.3 if solid else 0.2) / span)
 	var pa := Vector2(a[1], a[2])
 	var pb := Vector2(b[1], b[2])
-	if pa.distance_to(pb) > 45.0 * span + 3.0:   # zurückgesetzt: springen statt gleiten
+	var jump := pa.distance_to(pb) > 45.0 * span + 3.0
+	if jump:   # zurückgesetzt: springen statt gleiten
 		k = 1.0
+		_err = Vector2.ZERO
+		_err_a = Vector2.ZERO
+		jumped = true
 	var c := clampf(k, 0.0, 1.0)
-	sim.p1 = pa.lerp(pb, k)
-	sim.a1 = lerp_angle(a[3], b[3], k)
-	sim.a2 = lerp_angle(a[4], b[4], k)
+	var w1 := 0.0 if jump else clampf(angle_difference(a[3], b[3]) / span, -3.0, 3.0)
+	var w2 := 0.0 if jump else clampf(angle_difference(a[4], b[4]) / span, -3.0, 3.0)
+	var vel := Vector2.ZERO if jump else (pb - pa) / span
+	var np := pa.lerp(pb, k)
+	var n1 := lerp_angle(a[3], b[3], k)
+	var n2 := lerp_angle(a[4], b[4], k)
+	if solid and not jump:
+		# Mit Kollision wird vorausgerechnet, wo der andere JETZT ist. Korrekturen
+		# aus neuen Paketen blenden weich ein, statt den LKW springen zu lassen.
+		if b[0] != _last_t and _last_t > 0.0:
+			_err = (_shown + sim.v1 * dt - np).limit_length(4.0)
+			_err_a = Vector2(clampf(angle_difference(n1, sim.a1 + sim.w1 * dt), -0.5, 0.5), clampf(angle_difference(n2, sim.a2 + sim.w2 * dt), -0.5, 0.5))
+		var keep := exp(-dt * 9.0)
+		_err *= keep
+		_err_a *= keep
+		np += _err
+		n1 += _err_a.x
+		n2 += _err_a.y
+	_last_t = b[0]
+	_shown = np
+	sim.p1 = np
+	sim.a1 = n1
+	sim.a2 = n2
 	sim.speed = lerpf(a[5], b[5], c)
 	sim.steer = lerpf(a[6], b[6], c)
+	sim.v1 = vel.limit_length(45.0)
+	sim.w1 = w1
+	sim.w2 = w2
 	sim.p2 = sim.trailer_pos()
+	var d1 := Vector2.from_angle(sim.a1)
+	var f := Vector2.from_angle(sim.a2)
+	sim.v2 = sim.v1 - Vector2(-d1.y, d1.x) * w1 * sim.hitch - Vector2(-f.y, f.x) * w2 * sim.pin
+	sim.swing = (sim.v2 - Vector2(-f.y, f.x) * w2 * sim.axle).dot(Vector2(-f.y, f.x))
+	sim.loose = b[8]
+	sim.slip = clampf((absf(sim.swing) - 0.8) / 4.0, 0.0, 1.0)
+	var left := clampi(int(a[7]), 0, load_max)
+	if left > load_left:
+		refill()
+		load_left = left
+	elif left < load_left:
+		lose(load_left - left)
 
 func _pose(p: Vector2, ang: float, fo: float, ro: float, y_front := INF) -> Transform3D:
 	var f := Vector2.from_angle(ang)
@@ -460,15 +571,14 @@ func _process(dt: float) -> void:
 	if remote:
 		return
 	# Automatikgetriebe nur für Klang und Anzeige
-	var tops: Array[float] = [4.0, 7.5, 11.5, 16.0, 21.0, 40.0]
-	while gear < 6 and v > tops[gear - 1]:
-		gear += 1
-		_air.play()
-	while gear > 1 and v < tops[gear - 2] * 0.82:
-		gear -= 1
-	var lo := 0.0 if gear == 1 else tops[gear - 2] * 0.6
-	var rpm := clampf((v - lo) / (minf(tops[gear - 1], 27.0) - lo), 0.0, 1.1)
-	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.75 + rpm * 1.25 + throttle_vis * 0.12, minf(dt * 8.0, 1.0))
+	if sim.gear != gear:
+		if sim.gear > gear:
+			_air.play()
+		gear = sim.gear
+	var rpm := clampf(sim.rpm, 0.0, 1.15)
+	if sim.manual and rpm > 1.0:
+		rpm += sin(Time.get_ticks_msec() * 0.06) * 0.05
+	_engine.pitch_scale = lerpf(_engine.pitch_scale, 0.7 + rpm * 1.3 + throttle_vis * 0.12, minf(dt * 8.0, 1.0))
 	_engine.volume_db = lerpf(_engine.volume_db, -60.0 if quiet else -15.0 + throttle_vis * 5.0, minf(dt * 6.0, 1.0))
 	_gravel.volume_db = linear_to_db(clampf(v / 26.0 * 0.12 + sim.slip * 0.3, 0.0001, 0.4))
 	_gravel.pitch_scale = 0.8 + v / 60.0

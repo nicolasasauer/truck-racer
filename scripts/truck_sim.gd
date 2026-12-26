@@ -28,6 +28,12 @@ var drag := 14.0
 const STEER_LOW := 0.62
 const STEER_HIGH := 0.115
 const MAX_FOLD := 1.35
+# Driften: Halt der Hinterachsen und des Aufliegers sowie größter Driftwinkel
+const DRIFT_REAR := 0.5
+const DRIFT_TRAILER := 0.5
+const DRIFT_ANGLE := 0.6
+const SWING_ANGLE := 0.95   # Auflieger schwenkt weiter aus als die Zugmaschine
+const TOPS: Array[float] = [4.5, 8.5, 13.0, 18.0, 23.5, 34.0]   # Höchsttempo je Gang in m/s
 const SUB := 4
 
 var track: Track
@@ -45,6 +51,15 @@ var slip := 0.0        # 0..1 Rutschen der Hinterachsen
 var hit := 0.0         # Stärke des letzten Aufpralls (wird vom Truck gelesen)
 var braking := false
 var offroad := false
+var drift := false    # Drift-Knopf gehalten
+var loose := 0.0      # 0 = voller Halt, 1 = Heck und Auflieger rutschen
+var steer_want := 0.0 # Lenkwunsch -1..1
+var guard := 0.0      # Fahrhilfe, klingt nach dem Drift langsam ab
+var swing := 0.0      # Quertempo des Aufliegerhecks in m/s
+var manual := false    # Handschaltung
+var gear := 1
+var rpm := 0.0         # 0..1, ab 1 im Begrenzer
+var points := 0.0      # Driftpunkte
 var parked := false   # Feststellbremse nach dem Ziel
 var acc_long := 0.0
 var acc_lat := 0.0
@@ -63,8 +78,31 @@ func configure(t: Dictionary) -> void:
 	grip = t.grip
 	steer_scale = t.steer
 
+func shift(d: int) -> bool:
+	var g := clampi(gear + d, 1, 6)
+	var ok := g != gear
+	gear = g
+	return ok
+
+func _gearbox() -> float:
+	var v := absf(speed)
+	if not manual:
+		while gear < 6 and v > TOPS[gear - 1] * 0.93:
+			gear += 1
+		while gear > 1 and v < TOPS[gear - 2] * 0.76:
+			gear -= 1
+	rpm = v / TOPS[gear - 1]
+	if not manual:
+		return 1.0
+	# Bestes Drehzahlband 0,6 bis 0,95: dort etwas mehr Kraft als die Automatik
+	if rpm > 1.0:   # Begrenzer; Motorbremse übernimmt der Rollwiderstand
+		return 0.0
+	if gear == 1:
+		return 1.05
+	return lerpf(0.12, 1.12, smoothstep(0.2, 0.6, rpm))
+
 func max_steer() -> float:
-	return steer_scale * lerpf(STEER_LOW, STEER_HIGH, clampf(absf(speed) / 26.0, 0.0, 1.0) ** 0.5)
+	return steer_scale * lerpf(lerpf(STEER_LOW, STEER_HIGH, clampf(absf(speed) / 26.0, 0.0, 1.0) ** 0.5), 0.5, loose * 0.75)
 
 func place(p: Vector2, ang: float) -> void:
 	p1 = p
@@ -76,7 +114,12 @@ func place(p: Vector2, ang: float) -> void:
 	w2 = 0.0
 	steer = 0.0
 	speed = 0.0
+	gear = 1
+	rpm = 0.0
 	slip = 0.0
+	loose = 0.0
+	guard = 0.0
+	swing = 0.0
 	acc_long = 0.0
 	acc_lat = 0.0
 	braking = false
@@ -88,18 +131,26 @@ func trailer_pos() -> Vector2:
 func fold() -> float:
 	return angle_difference(a1, a2)
 
-func _axle(vel: Vector2, ang: float, load_n: float, drive: float, brake: float, mu: float) -> Vector2:
+func _axle(vel: Vector2, ang: float, load_n: float, drive: float, brake: float, mu: float, side := 1.0) -> Vector2:
 	var d := Vector2.from_angle(ang)
 	var s := Vector2(-d.y, d.x)
 	var vl := vel.dot(d)
 	var vs := vel.dot(s)
 	var lim := mu * load_n
 	var fx := clampf(drive - brake * clampf(vl * 2.0, -1.0, 1.0), -lim * 0.93, lim * 0.93)
-	var fy_max := maxf(sqrt(lim * lim - fx * fx), lim * 0.55)
+	var fy_max := maxf(sqrt(lim * lim - fx * fx), lim * 0.55) * side
 	return d * fx - s * fy_max * tanh(GRIP_C * vs / (absf(vl) + 2.0))
+
+func _limit(beta: float, w: float, top: float) -> float:
+	# Stärker einlenken = weiter quer, Gegenlenken holt das Heck zurück
+	var lim := lerpf(0.08, top * clampf(0.35 + 0.65 * steer_want * signf(beta), 0.12, 1.0), loose)
+	var over := beta - clampf(beta, -lim, lim)
+	var brake := w * 3.5 if beta * w > 0.0 and absf(beta) > lim * 0.6 else w * (1.0 - loose) * 2.0
+	return (over * 16.0 + brake) * guard
 
 func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 	var before := v1
+	steer_want = steer_in
 	var h := dt / SUB
 	offroad = track.locate(p1).y > Track.HALF_WIDTH + 1.0
 	var off2 := track.locate(p2 - Vector2.from_angle(a2) * axle).y > Track.HALF_WIDTH + 1.0
@@ -109,12 +160,19 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 	speed = v1.dot(f1)
 	var top := max_steer()
 	steer = move_toward(steer, steer_in * top, dt * 1.5)
+	# Drift lässt das Heck schnell los und fängt es sanft wieder
+	var want := 1.0 if drift and speed > 5.0 and not parked else 0.0
+	loose = move_toward(loose, want, dt * (5.0 if want > loose else 1.6))
+	guard = maxf(loose, move_toward(guard, 0.0, dt * 0.5))
+	var side1 := lerpf(1.0, DRIFT_REAR, loose)
+	var side2 := lerpf(1.0, DRIFT_TRAILER, loose)
 	# Gas/Bremse, unter Schritttempo wird Bremse zu Rückwärtsgang
+	var torque := _gearbox()
 	var drive := 0.0
 	var brk := 0.0
 	if throttle > 0.0:
 		if speed > -0.8:
-			drive = throttle * minf(DRIVE_MAX, power / maxf(absf(speed), 1.0))
+			drive = throttle * torque * minf(DRIVE_MAX, power / maxf(absf(speed), 1.0))
 		else:
 			brk = throttle
 	if brake_in > 0.0:
@@ -141,8 +199,8 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 		var n2 := Vector2(-f2.y, f2.x)
 		# Reifenkräfte
 		var ff := _axle(v1 + n1 * w1 * front, a1 + steer, 52000.0, 0.0, brk * BRAKE * 0.33, mu1)
-		var fr := _axle(v1 - n1 * w1 * rear, a1, 74000.0, drive, brk * BRAKE * 0.33, mu1)
-		var ft := _axle(v2 - n2 * w2 * axle, a2, 66000.0, 0.0, brk * BRAKE * 0.34, mu2)
+		var fr := _axle(v1 - n1 * w1 * rear, a1, 74000.0, drive, brk * BRAKE * 0.33, mu1, side1)
+		var ft := _axle(v2 - n2 * w2 * axle, a2, 66000.0, 0.0, brk * BRAKE * 0.34, mu2, side2)
 		var r1 := -v1 * (drag * v1.length() + roll1) - f1 * s1 * g * M1
 		var r2 := -v2 * (drag * 0.6 * v2.length() + roll2 * 0.6) - f2 * s2 * g * m2
 		v1 += (ff + fr + r1) / M1 * h
@@ -151,6 +209,13 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 		w2 += (f2 * -axle).cross(ft) / i2 * h
 		w1 *= 1.0 - 1.4 * h
 		w2 *= 1.0 - 0.25 * h
+		# Fahrhilfe: Der Driftwinkel wird gehalten, statt sich zu überdrehen.
+		# Nach dem Loslassen zieht sie beide Teile wieder gerade.
+		if guard > 0.0 and v1.length() > 3.0:
+			w1 -= _limit(angle_difference(v1.angle(), a1), w1, DRIFT_ANGLE) * h
+			w2 -= _limit(angle_difference(v2.angle(), a2), w2, SWING_ANGLE) * h
+			v1 += v1.normalized() * loose * 1.6 * h
+			v2 += v2.normalized() * loose * 1.6 * h
 		# Königszapfen: Punkt auf beiden Körpern zusammenhalten
 		var ra := -f1 * hitch
 		var rb := f2 * pin
@@ -186,10 +251,13 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 		p2 += pull * 0.5
 	f1 = Vector2.from_angle(a1)
 	speed = v1.dot(f1)
-	var side1 := absf((v1 - Vector2(-f1.y, f1.x) * w1 * rear).dot(Vector2(-f1.y, f1.x)))
+	var out1 := absf((v1 - Vector2(-f1.y, f1.x) * w1 * rear).dot(Vector2(-f1.y, f1.x)))
 	f2 = Vector2.from_angle(a2)
-	var side2 := absf((v2 - Vector2(-f2.y, f2.x) * w2 * axle).dot(Vector2(-f2.y, f2.x)))
-	slip = clampf((maxf(side1, side2) - 0.8) / 4.0, 0.0, 1.0)
+	swing = (v2 - Vector2(-f2.y, f2.x) * w2 * axle).dot(Vector2(-f2.y, f2.x))
+	var angle := absf(angle_difference(v1.angle(), a1)) if speed > 5.0 else 0.0
+	if angle > 0.14 and not offroad and not parked:
+		points += minf(angle, 0.9) * speed * dt * 20.0
+	slip = clampf((maxf(out1, absf(swing)) - 0.8) / 4.0, 0.0, 1.0)
 	var acc := (v1 - before) / dt
 	acc_long = lerpf(acc_long, clampf(acc.dot(f1), -9, 9), 0.15)
 	acc_lat = lerpf(acc_lat, clampf(acc.dot(Vector2(-f1.y, f1.x)), -9, 9), 0.15)
@@ -234,3 +302,71 @@ func _circle(first: bool, off: float, rad: float) -> void:
 					p1 += n * pen * 0.5
 				else:
 					p2 += n * pen * 0.5
+
+# --- Kollision zwischen zwei LKWs -------------------------------------------
+
+const WIDE := 1.25   # halbe Breite
+
+## Zugmaschine und Auflieger als Strecken mit Rundung: [Ende A, Ende B]
+func _bars() -> Array:
+	var f1 := Vector2.from_angle(a1)
+	var f2 := Vector2.from_angle(a2)
+	return [[p1 + f1 * (front + 0.1), p1 + f1 * (0.3 - rear)], [p2 + f2 * (pin - 0.4), p2 - f2 * (axle + 0.6)]]
+
+## Kleinster Abstand der Außenhaut zum anderen LKW, negativ = überlappt
+func gap_to(o: TruckSim) -> float:
+	var g := 999.0
+	for a: Array in _bars():
+		for b: Array in o._bars():
+			var q := Geometry2D.get_closest_points_between_segments(a[0], a[1], b[0], b[1])
+			g = minf(g, q[0].distance_to(q[1]) - 2.0 * WIDE)
+	return g
+
+## Stoß gegen den anderen LKW. Jedes Gerät bewegt nur den eigenen; das andere
+## rechnet dieselbe Berührung spiegelbildlich, zusammen ergibt das den ganzen Stoß.
+func collide_truck(o: TruckSim) -> void:
+	if p1.distance_squared_to(o.p1) > 900.0:
+		return
+	var mine := _bars()
+	var theirs := o._bars()
+	for i in 2:
+		for k in 2:
+			var q := Geometry2D.get_closest_points_between_segments(mine[i][0], mine[i][1], theirs[k][0], theirs[k][1])
+			var d := q[0] - q[1]
+			var pen := 2.0 * WIDE - d.length()
+			if pen <= 0.0:
+				continue
+			var mid := (p1 if i == 0 else p2) - (o.p1 if k == 0 else o.p2)
+			var n := d.normalized() if d.length() > 0.05 else mid.normalized()
+			var c := (q[0] + q[1]) * 0.5
+			var ra := c - (p1 if i == 0 else p2)
+			var rb := c - (o.p1 if k == 0 else o.p2)
+			var ma := M1 if i == 0 else m2
+			var ia := I1 if i == 0 else i2
+			var mb := M1 if k == 0 else o.m2
+			var ib := I1 if k == 0 else o.i2
+			var wa := w1 if i == 0 else w2
+			var wb := o.w1 if k == 0 else o.w2
+			var va := (v1 if i == 0 else v2) + Vector2(-ra.y, ra.x) * wa
+			var vb := (o.v1 if k == 0 else o.v2) + Vector2(-rb.y, rb.x) * wb
+			var rel := va - vb
+			var vn := rel.dot(n)
+			var push := n * minf(pen, 0.6) * 0.35
+			if i == 0:
+				p1 += push
+			else:
+				p2 += push
+			if vn >= 0.0:
+				continue
+			var na := ra.cross(n)
+			var nb := rb.cross(n)
+			var j := -1.15 * vn / (1.0 / ma + 1.0 / mb + na * na / ia + nb * nb / ib)
+			var t := rel - n * vn
+			var imp := n * j - t.limit_length(1.0) * j * 0.15   # etwas Reibung beim Entlangschrammen
+			hit = maxf(hit, -vn * 0.7)
+			if i == 0:
+				v1 += imp / ma
+				w1 += ra.cross(imp) / ia
+			else:
+				v2 += imp / ma
+				w2 += ra.cross(imp) / ia

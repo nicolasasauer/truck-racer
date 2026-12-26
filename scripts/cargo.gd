@@ -1,0 +1,80 @@
+class_name Cargo
+extends Node3D
+## Herausgeschleuderte Ladung: fliegt, springt, bleibt kurz liegen. Reine Optik,
+## die Teile behindern niemanden.
+
+const MAX := 60
+var track: Track
+var items: Array = []   # [Node, Tempo, Drehachse, Drehtempo, Alter, flüssig, Radius]
+var _meshes := {}
+var _mat := LowPoly.material()
+
+func _mesh(kind: int) -> ArrayMesh:
+	if _meshes.has(kind):
+		return _meshes[kind]
+	var lp := LowPoly.new()
+	match kind:
+		0:   # Stamm
+			lp.cyl(Vector3(0, 0, -2.6), Vector3(0, 0, 2.6), 0.23, 0.2, 7, Color("7d5640"), Color("e2b87f"))
+		1:   # Milch
+			lp.cyl(Vector3(0, -0.3, 0), Vector3(0, 0.05, 0), 0.25, 0.42, 7, Color("f8f6ef"))
+			lp.cyl(Vector3(0, 0.05, 0), Vector3(0, 0.35, 0), 0.42, 0.12, 7, Color("fffdf6"))
+		2:   # Schotterbrocken
+			lp.box(Vector3.ZERO, Vector3(0.5, 0.4, 0.45), Color("8e867d"), Vector2(0.6, 0.7))
+			lp.box(Vector3(0.6, 0.1, 0.3), Vector3(0.3, 0.28, 0.32), Color("a89f94"), Vector2(0.7, 0.6))
+			lp.box(Vector3(-0.4, 0.0, -0.5), Vector3(0.34, 0.3, 0.3), Color("9b938a"), Vector2(0.6, 0.6))
+		3:   # Fisch
+			lp.cyl(Vector3(0, 0, -0.75), Vector3(0, 0, -0.2), 0.08, 0.3, 6, Color("6fa3bf"))
+			lp.cyl(Vector3(0, 0, -0.2), Vector3(0, 0, 0.6), 0.3, 0.07, 6, Color("8fc0d4"))
+			lp.box(Vector3(0, 0, 0.8), Vector3(0.07, 0.62, 0.4), Color("4f86a5"), Vector2(1, 0.6))
+			for s: float in [-1.0, 1.0]:
+				lp.box(Vector3(0.2 * s, 0.09, -0.45), Vector3(0.08, 0.1, 0.1), Color("1c2426"))
+	_meshes[kind] = lp.done()
+	return _meshes[kind]
+
+func throw_out(kind: int, xf: Transform3D, vel: Vector3) -> void:
+	if items.size() >= MAX:
+		items.pop_front()[0].queue_free()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _mesh(kind)
+	mi.material_override = _mat
+	mi.transform = xf
+	add_child(mi)
+	var ax := Vector3(randf_range(-0.4, 0.4), randf_range(-1, 1), randf_range(-1, 1)).normalized()
+	items.append([mi, vel, ax, randf_range(2.0, 6.0), 0.0, kind == 1, 0.22 if kind != 1 else 0.1])
+
+func clear() -> void:
+	for it in items:
+		it[0].queue_free()
+	items.clear()
+
+func _process(dt: float) -> void:
+	if track == null:
+		return
+	dt = minf(dt, 0.05)
+	for k in range(items.size() - 1, -1, -1):
+		var it: Array = items[k]
+		var n: MeshInstance3D = it[0]
+		it[4] += dt
+		if it[4] > 14.0:
+			n.queue_free()
+			items.remove_at(k)
+			continue
+		if it[4] > 13.0:
+			n.scale = Vector3.ONE * maxf(14.0 - it[4], 0.01)
+		if it[1] == Vector3.ZERO:
+			continue
+		it[1].y -= 13.0 * dt
+		n.position += it[1] * dt
+		n.rotate(it[2], it[3] * dt)
+		var g: float = track.height(Vector2(n.position.x, n.position.z)) + it[6]
+		if n.position.y < g:
+			n.position.y = g
+			if it[5]:   # Flüssiges platscht zur Pfütze
+				n.basis = Basis(Vector3.UP, randf() * TAU).scaled(Vector3(2.6, 0.18, 2.2))
+				it[1] = Vector3.ZERO
+			elif it[1].length() < 2.5:
+				it[1] = Vector3.ZERO
+			else:
+				it[1] = Vector3(it[1].x * 0.62, absf(it[1].y) * 0.45, it[1].z * 0.62)
+				it[3] *= 0.6

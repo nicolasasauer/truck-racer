@@ -6,16 +6,17 @@ const PAINTS: Array[Color] = [Color("c0452c"), Color("2f78a0"), Color("e0a52c"),
 
 ## Maße in Metern: front/rear = Achsen ab Schwerpunkt, hitch = Kupplung,
 ## pin/axle = Königszapfen und Achsen des Aufliegers ab dessen Schwerpunkt.
+## units/cargo/oops = Ladung: Anzahl Teile, Name, Spruch beim Verlieren.
 ## bars = Tempo, Antritt, Wendigkeit, Halt (0..1, aus Messfahrten).
 const TRUCKS: Array[Dictionary] = [
 	{name = "Tannenbär", text = "Holzlaster. Ausgewogen, verzeiht viel.", front = 1.5, rear = 2.3, hitch = 1.9, pin = 4.0, axle = 2.2,
-		m2 = 11000.0, power = 800000.0, drag = 8.0, steer = 1.0, grip = 1.0, bars = [0.55, 0.5, 0.6, 0.45]},
+		m2 = 11000.0, power = 800000.0, drag = 8.0, steer = 1.0, grip = 1.0, units = 14, cargo = "Stämme", oops = "Baum fällt!", bars = [0.55, 0.5, 0.6, 0.45]},
 	{name = "Langnase", text = "Tankzug mit Haube. Stark und schnell, auf Schnee zickig.", front = 2.3, rear = 2.4, hitch = 2.0, pin = 4.2, axle = 2.4,
-		m2 = 11300.0, power = 1000000.0, drag = 7.5, steer = 1.0, grip = 0.98, bars = [0.95, 0.95, 0.3, 0.35]},
+		m2 = 11300.0, power = 1000000.0, drag = 7.5, steer = 1.0, grip = 0.98, units = 40, cargo = "Milch", oops = "Verschüttete Milch!", bars = [0.95, 0.95, 0.3, 0.35]},
 	{name = "Kiesel", text = "Kurzer Kipper. Flink und wendig, aber nicht der Schnellste.", front = 1.4, rear = 2.0, hitch = 1.65, pin = 3.1, axle = 1.5,
-		m2 = 8500.0, power = 780000.0, drag = 11.0, steer = 1.08, grip = 0.97, bars = [0.35, 0.6, 0.95, 0.85]},
+		m2 = 8500.0, power = 780000.0, drag = 11.0, steer = 1.08, grip = 0.97, units = 50, cargo = "Schotter", oops = "Steinschlag!", bars = [0.35, 0.6, 0.95, 0.85]},
 	{name = "Polarfuchs", text = "Kühlzug. Klebt auf der Straße, braucht aber Anlauf.", front = 1.5, rear = 2.4, hitch = 2.0, pin = 4.3, axle = 2.4,
-		m2 = 10800.0, power = 700000.0, drag = 4.0, steer = 0.95, grip = 1.12, bars = [0.62, 0.35, 0.45, 0.95]},
+		m2 = 10800.0, power = 700000.0, drag = 4.0, steer = 0.95, grip = 1.12, units = 40, cargo = "Fisch", oops = "Fliegende Fische!", bars = [0.62, 0.35, 0.45, 0.95]},
 ]
 
 const MAPS: Array[Dictionary] = [

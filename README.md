@@ -1,11 +1,12 @@
-# Holzlaster Rallye (MVP 0.2)
+# Holzlaster Rallye 
 
 LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 
 ## Starten
 - Godot 4.7.1 öffnen, Ordner importieren, F5.
-- PC-Steuerung: Pfeiltasten oder WASD.
-- APK bauen: Projekt > Exportieren > Android (Export-Vorlagen und Android-SDK nötig).
+- PC: WASD oder Pfeile, Leertaste = Drift, Q/E = schalten (bei Handschaltung), R = auf die Strecke, Esc = Pause, F11 = Vollbild.
+- APK und Windows-Version bauen: `GODOT=... KEYSTORE=... tools/build.sh 0.4.1 zielordner` zählt den Build hoch.
+- Immer denselben Keystore verwenden, sonst nimmt Android das Update nicht an. Der Keystore gehört nicht ins Git-Repo.
 
 ## Aufbau
 | Datei | Inhalt |
@@ -14,7 +15,10 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 | `scripts/truck_sim.gd` | Fahrphysik, alle Stellschrauben oben als Konstanten |
 | `scripts/track.gd` | Gelände, Straße und Deko aus dem Streckeneintrag |
 | `scripts/truck.gd` | LKW-Modell, Klang, Anzeige des Mitspielers |
-| `scripts/net.gd` | Verbindung über WLAN/Hotspot |
+| `scripts/campaign.gd` | Kampagne: Texte, Etappen, Sterne (Grenzen in `ghosts/ziele.json`) |
+| `scripts/cargo.gd` | herausfliegende Ladung |
+| `scripts/net.gd` | Verbindung über WLAN/Hotspot, automatische Suche |
+| `scripts/qr.gd`, `scanner.gd` | QR-Code erzeugen und mit der Kamera lesen |
 | `scripts/hud.gd` | Menüs und Touch-Steuerung |
 | `scripts/game.gd` | Spielablauf, Kamera, Autopilot |
 
@@ -24,9 +28,12 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 - `godot --headless -s tests/messung.gd` (Fahrwerte und Streckenprüfung)
 - `godot --headless -s tests/netz.gd -- --rolle=host` und parallel `--rolle=gast` (optional `--schlecht`)
 
+- `tests/drift.gd`, `tests/qr.gd`; `tests/aufnahme.gd` nach Änderungen an Fahrphysik oder Strecken neu laufen lassen
+
 ## Bluetooth nachrüsten
 Das Spiel spricht nur mit Godots `MultiplayerPeer`. Ein Bluetooth-Peer wird in
 `net.gd` an `_use_peer()` übergeben, der Rest bleibt gleich.
-Pro Zustand werden 7 Zahlen (28 Byte) übertragen, 20-mal pro Sekunde.
+Kollision zwischen Spielern: `TruckSim.collide_truck()`, jedes Gerät stößt nur den eigenen LKW.
+Pro Zustand werden 9 Zahlen (36 Byte) übertragen, 20-mal pro Sekunde.
 
 Schrift: Barlow Condensed (OFL, siehe `fonts/OFL.txt`).

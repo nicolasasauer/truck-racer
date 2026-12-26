@@ -5,6 +5,8 @@ extends Node3D
 
 var map: Dictionary
 var grip := 0.95
+var reverse := false
+var dust := Color.WHITE
 const HALF_WIDTH := 5.0
 const STEP := 2.0
 const CELL := 4.0
@@ -120,7 +122,10 @@ func _v3(p: Vector2, up := 0.0) -> Vector3:
 
 func _build_line() -> void:
 	var raw := PackedVector2Array()
-	var src: Array = map.points
+	var src: Array = map.points.duplicate()
+	if reverse:   # gleiche Startlinie, andere Richtung
+		src.reverse()
+		src.push_front(src.pop_back())
 	var n := src.size()
 	for i in n:
 		for k in 40:

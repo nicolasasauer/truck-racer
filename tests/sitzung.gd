@@ -1,0 +1,106 @@
+extends SceneTree
+## Langer Abend zu zweit: mehrere Runden, Lobby, Wechsel, Aufgeben, Verbindungsabriss,
+## bewusstes Trennen und Wiederkommen. --rolle=host / --rolle=gast parallel starten.
+## Bei "PAUSE JETZT" hält tests/sitzung.sh den Gast 14 s an (App im Hintergrund).
+var g
+var role := ""
+var bad := 0
+func check(n: String, c: bool, info := "") -> void:
+	if not c: bad += 1
+	print("[%s] %s %s  %s" % [role, "OK    " if c else "FEHLER", n, info])
+func wait(sec: float) -> void:
+	var t := Time.get_ticks_msec() + int(sec * 1000)
+	while Time.get_ticks_msec() < t: await process_frame
+func until(c: Callable, sec: float) -> bool:
+	var t := Time.get_ticks_msec() + int(sec * 1000)
+	while Time.get_ticks_msec() < t:
+		if c.call(): return true
+		await process_frame
+	return false
+func btn(t: String) -> Button:
+	for b in g.hud.root.find_children("*", "Button", true, false):
+		if b.text == t and b.is_visible_in_tree() and not b.disabled: return b
+	return null
+func press(t: String) -> void:
+	var b := btn(t)
+	check("Knopf „%s“ da" % t, b != null)
+	if b: b.pressed.emit()
+func finish(d: float) -> void:
+	var s: float = g.track.length - d
+	g.me.sim.place(g.track.point_at(s), g.track.dir_at(s).angle()); g.last_s = fposmod(s, g.track.length); g.progress = s
+func racing() -> bool: return g.state == 3
+func _initialize() -> void:
+	role = OS.get_cmdline_user_args()[0].get_slice("=", 1)
+	Engine.max_fps = 60
+	g = load("res://main.tscn").instantiate(); root.add_child(g); run.call_deferred()
+func run() -> void:
+	var host := role == "host"
+	g._args["--bot"] = ""
+	g.map_i = 0; g.truck_i = 0; g.paint_i = 0 if host else 1; g._load_map(0); g._show_choice()
+	await wait(0.3)
+	if host: g._host()
+	else: g._search()
+	check("Verbunden", await until(func(): return g.net.active and g.rival != null, 16))
+	# 1. drei Runden hintereinander, mal startet der eine, mal der andere
+	for r in 3:
+		await wait(0.8)
+		if (r % 2 == 0) == host: press("Rennen starten" if r == 0 else "Nochmal")
+		check("Runde %d startet" % (r + 1), await until(racing, 9))
+		await wait(1.0); finish(30.0 if host else 60.0)
+		check("Runde %d Ergebnis" % (r + 1), await until(func(): return g.state == 4 and g.rival_time > 0.0, 25), g.hud.res_t.text)
+	# 2. zusammen in die Lobby, Auswahl ändern
+	await wait(0.6); press("Zur Lobby")
+	check("Lobby hält Verbindung", await until(func(): return g.state == 1 and g.net.active and g.rival_state == 1, 5), g.hud.lobby_l.text.replace("\n", " | "))
+	check("LKW-Auswahl in der Lobby", g.hud.side.visible and g.hud.map_card.visible == host)
+	await wait(0.5)
+	if host: g.hud.pick_map.emit(2)
+	else: g.hud.pick_truck.emit(3)
+	check("Wechsel kommt beim anderen an", await until(func(): return (g.rival_truck == 3 if host else g.host_map == 2) and g.track.map.id == "winterpass", 6))
+	await wait(1.0)
+	if not host: press("Rennen starten")   # Gast startet
+	check("Gast kann starten, neue Strecke", await until(racing, 9) and g.track.map.id == "winterpass")
+	# 3. Gast gibt auf
+	await wait(1.0)
+	if host:
+		check("Host merkt Aufgabe", await until(func(): return g.rival_state == 1, 6))
+		finish(30.0)
+		check("Ergebnis trotz Aufgabe, neu starten möglich", await until(func(): return g.state == 4, 20) and btn("Nochmal") != null, g.hud.res_l.text.replace("\n", " | "))
+		await wait(0.5); press("Nochmal")
+	else:
+		g._pause(); await wait(0.2); press("Zur Lobby")
+		check("Gast in Lobby, Host fährt noch", await until(func(): return "fährt noch" in g.hud.lobby_l.text, 4))
+	check("Neue Runde nach Aufgabe", await until(func(): return racing() and g.t_race < 3.0, 30))
+	# 4. Abriss: Gast wird 14 s eingefroren
+	await wait(0.5)
+	if not host: print("PAUSE JETZT")
+	else: check("Host merkt Abriss und fährt weiter", await until(func(): return not g.net.active, 16) and g.state == 3 and g.net.hosting())
+	if not host: await until(func(): return not g.net.active, 25)
+	check("Automatisch wieder verbunden", await until(func(): return g.net.active and g.rival != null, 40))
+	await wait(1.0)
+	if g.state != 1: g._pause(); await wait(0.1); press("Zur Lobby")
+	check("Beide wieder in der Lobby", await until(func(): return g.state == 1 and g.rival_state == 1, 10))
+	await wait(0.8)
+	if host: press("Rennen starten")
+	check("Rennen nach Abriss", await until(racing, 9))
+	await wait(1.0)
+	# 5. Gast trennt bewusst und kommt per Code wieder
+	if not host:
+		g._pause(); await wait(0.1); press("Verbindung trennen")
+		check("Gast im Menü", g.state == 0 and not g.net.session())
+		await wait(3.0); g._search(); g.net.join_any(PackedStringArray(["127.0.0.1"]))
+	else:
+		check("Host merkt Trennung", await until(func(): return not g.net.active, 8))
+		g._pause(); await wait(0.1); press("Zur Lobby")
+		check("QR-Code steht wieder da", g.hud.qr_card.visible or g.net.active or Net.local_ips().is_empty(), g.hud.lobby_t.text)
+	check("Zweites Verbinden klappt", await until(func(): return g.net.active and g.rival != null and g.state == 1, 14))
+	await wait(1.0)
+	if host: press("Rennen starten")
+	check("Rennen nach Wiederkommen", await until(racing, 9))
+	await wait(1.0)
+	# 6. Host beendet
+	if host:
+		await wait(0.5); g._menu(); await wait(1.0)
+	else:
+		check("Gast erfährt vom Ende", await until(func(): return not g.net.active, 8) and not g.net.session(), g.hud.note_l.text)
+		check("Gast darf zu Ende fahren", g.state == 3)
+	print("[%s] ERGEBNIS %d Fehler" % [role, bad]); quit(bad)
