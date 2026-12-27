@@ -5,7 +5,8 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 ## Starten
 - Godot 4.7.1 öffnen, Ordner importieren, F5.
 - PC: WASD oder Pfeile, Leertaste = Drift, Q/E = schalten (bei Handschaltung), R = auf die Strecke, Esc = Pause, F11 = Vollbild.
-- APK und Windows-Version bauen: `GODOT=... KEYSTORE=... tools/build.sh 0.4.1 zielordner` zählt den Build hoch.
+- **Neues Release:** `tools/version.sh 0.9.0` ausführen (mit `--netz`, wenn sich der Mehrspieler-Teil ändert) und per PR auf `main` bringen. Nach dem Merge prüft, baut und signiert die CI und legt unter „Releases“ APK und Windows-Version ab (`.github/workflows/release.yml`). Dafür muss einmalig das Secret `KEYSTORE_BASE64` hinterlegt sein.
+- Von Hand bauen: `GODOT=... KEYSTORE=... ANDROID_HOME=... JAVA_HOME=... tools/build.sh zielordner`
 - Immer denselben Keystore verwenden, sonst nimmt Android das Update nicht an. Der Keystore gehört nicht ins Git-Repo.
 
 ## Aufbau

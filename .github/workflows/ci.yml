@@ -10,9 +10,6 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-env:
-  GODOT_VERSION: 4.7.1-stable
-  GODOT_SHA256: 32f8d7596c4b41185512b1c49d69f2da3be018fd784a53e349fa92a98a97bcde
 jobs:
   tests:
     name: Spiel testen
@@ -28,17 +25,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: Godot bereitstellen
-        # Bleibt auf dem Runner liegen und wird nur beim ersten Mal geladen
-        run: |
-          dir="$HOME/.cache/holzlaster-ci/$GODOT_VERSION"; bin="$dir/godot"
-          if ! echo "$GODOT_SHA256  $bin" | sha256sum -c --status 2>/dev/null; then
-            mkdir -p "$dir"; name="Godot_v${GODOT_VERSION}_linux.x86_64"
-            curl -fL --retry 5 -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION/$name.zip"
-            python3 -m zipfile -e "$RUNNER_TEMP/godot.zip" "$RUNNER_TEMP/godot"
-            mv "$RUNNER_TEMP/godot/$name" "$bin"; chmod +x "$bin"
-            echo "$GODOT_SHA256  $bin" | sha256sum -c
-          fi
-          echo "GODOT=$bin" >> "$GITHUB_ENV"
+        run: tools/ci_godot.sh
       - name: Prüfungen
         run: tests/ci.sh
       - name: Protokolle bei Fehlern
