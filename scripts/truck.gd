@@ -12,7 +12,10 @@ const CHROME := Color("d5d8d8")
 
 var kind := 0
 var load_max := 14
-var load_left := 14
+var load_left := 14:   # weniger Ladung macht den Auflieger leichter
+	set(v):
+		load_left = v
+		sim.set_cargo(float(v) / load_max)
 var cargo: Cargo       # Ablage für herausfliegende Teile
 var _logs_n: Array[Node3D] = []
 var _tanks: Array[Dictionary] = []   # Tankkammern: {z, full, wreck, ok}

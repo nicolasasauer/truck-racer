@@ -1,9 +1,10 @@
 extends SceneTree
 ## Vergleicht alle LKWs auf allen Strecken. Der Autopilot tastet sich bei jedem LKW an
 ## die Haftgrenze heran, gezählt wird die beste Runde, die auf der Straße bleibt.
-## godot --headless -s tests/balance.gd
+## godot --headless -s tests/balance.gd [-- --ladung=0.5]
+var cargo := 1.0
 func lap(tr: Track, t: Dictionary, lim: float, manual := false) -> Array:
-	var s := TruckSim.new(); s.track = tr; s.configure(t)
+	var s := TruckSim.new(); s.track = tr; s.configure(t); s.set_cargo(cargo)
 	s.place(tr.point_at(-14.0), tr.dir_at(-14.0).angle())
 	var last := fposmod(-14.0, tr.length); var prog := -14.0; var top := 0.0; var full := 0; var n := 0; var out := 0
 	while n < 60 * 300:
@@ -30,6 +31,8 @@ func lap(tr: Track, t: Dictionary, lim: float, manual := false) -> Array:
 		s.step(1 / 60.0, clampf(-over, 0, 1), clampf(over * 0.4, 0, 1), clampf(want / s.max_steer(), -1, 1))
 	return []
 func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--ladung="): cargo = float(a.get_slice("=", 1))
 	var sums := {}
 	for m in Catalog.MAPS:
 		var tr := Track.new(); root.add_child(tr); tr.build(m); tr.solids.clear()
