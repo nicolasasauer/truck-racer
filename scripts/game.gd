@@ -11,7 +11,8 @@ var track: Track
 var tracks := {}          # schon gebaute Strecken
 var env := Environment.new()
 var cargo := Cargo.new()
-var _oops_at := -9.0
+var end_load := 100       # Ladung in % und Aufschlag beim Überfahren der Ziellinie
+var end_fine := 0.0
 var _load_seen := 0
 var snow := CPUParticles3D.new()
 var truck_i := 0
@@ -653,7 +654,6 @@ func _begin(st := -1) -> void:
 	resets = 0
 	penalty = 0.0
 	hud.show_penalty(_next_penalty())
-	_oops_at = -9.0
 	my_time = 0.0
 	rival_time = 0.0
 	track.reset_posts()
@@ -672,6 +672,17 @@ func _pause() -> void:
 	hud.show_session(net.session())
 	hud.panels["pause"].find_child("Neu", true, false).visible = not net.active or net.is_host()
 	hud.show_panel("pause")
+
+## Fehlende Ladung kostet 1 Sekunde je 10 %. Der leichtere Auflieger holt über eine Strecke
+## weniger heraus (tests/balance.gd), Abwerfen lohnt sich also nicht. In Ladungsetappen
+## zählt die Ladung schon selbst, bei Driftetappen ist die Zeit egal.
+func _cargo_fine() -> float:
+	if stage >= 0 and Campaign.stage(stage).goal in ["ladung", "drift"]:
+		return 0.0
+	return (100 - me.load_percent()) * 0.1
+
+static func _sec(t: float) -> String:
+	return ("%.1f" % t).replace(".", ",").trim_suffix(",0") + " s"
 
 ## 3, 5, 7 … Sekunden, höchstens 15
 func _next_penalty() -> int:
@@ -826,7 +837,9 @@ func _track_progress(dt: float, thr: float) -> void:
 
 func _finish() -> void:
 	state = S.DONE
-	my_time = t_race + penalty
+	end_load = me.load_percent()
+	end_fine = _cargo_fine()
+	my_time = t_race + penalty + end_fine
 	var record := stage < 0 and (best <= 0.0 or my_time < best)
 	if _args.has("--bot"):
 		print("ZIEL %.2f s, Laenge %.0f m" % [my_time, track.length])
@@ -835,7 +848,7 @@ func _finish() -> void:
 		bests[track.map.id] = best
 		_save(track.map.id, {BEST_KEY: best})
 	hud.hint_l.text = ""
-	net.send_finish(my_time, me.load_percent(), me.sim.points)
+	net.send_finish(my_time, end_load, me.sim.points)
 	hud.res_t.text = "Neue Bestzeit!" if record else "Im Ziel"
 	_show_result()
 
@@ -843,7 +856,9 @@ func _show_result() -> void:
 	var t := "Deine Zeit: " + Hud.fmt(my_time)
 	if penalty > 0.0:
 		t += "\ndavon Strafe: %d s (%d× zurückgesetzt)" % [int(penalty), resets]
-	t += "\nLadung übrig: %d %%" % me.load_percent()
+	t += "\nLadung übrig: %d %%" % end_load
+	if end_fine > 0.0:
+		t += " (+%s, schon eingerechnet)" % _sec(end_fine)
 	if me.sim.points >= 1.0:
 		t += "\nDriftpunkte: %d" % int(me.sim.points)
 	var gone := net.active and rival_time <= 0.0 and rival_state == S.LOBBY   # aufgegeben
@@ -852,7 +867,7 @@ func _show_result() -> void:
 	hud.res_star_n = -1
 	if stage >= 0:
 		var tm := my_time
-		var cg := float(me.load_percent())
+		var cg := float(end_load)
 		var dr := me.sim.points
 		if not solo:
 			if both:   # Zu zweit zählt der Durchschnitt beider Fahrer
@@ -881,7 +896,7 @@ func _show_result() -> void:
 	elif net.active:
 		if both:
 			hud.res_t.text = "Gewonnen!" if my_time < rival_time else ("Verloren" if my_time > rival_time else "Unentschieden")
-			t += "\nGegner: " + Hud.fmt(rival_time)
+			t += "\nGegner: %s, Ladung %d %%" % [Hud.fmt(rival_time), int(rival_cargo)]
 		else:
 			t += "\nDein Gegner fährt noch …"
 	elif best > 0.0:
@@ -897,15 +912,15 @@ func _show_result() -> void:
 	hud.show_panel("result")
 
 func _hud_update() -> void:
-	hud.time_l.text = Hud.fmt(my_time if state == S.DONE else t_race + penalty)
+	hud.time_l.text = Hud.fmt(my_time if state == S.DONE else t_race + penalty + _cargo_fine())
 	hud.speed_l.text = str(int(absf(me.sim.speed) * 3.6))
 	hud.gear_l.text = "km/h\n" + ("R" if me.sim.speed < -0.8 else "Gang %d" % me.gear)
 	hud.rpm = me.sim.rpm
 	var dp := "   Drift %d" % int(me.sim.points) if me.sim.points >= 1.0 else ""
-	hud.load_l.text = "%s %d %%" % [Catalog.TRUCKS[me.kind].cargo, me.load_percent()] + dp
-	if me.load_left < _load_seen and t_race - _oops_at > 6.0 and state == S.RACE:
-		_oops_at = t_race
-		hud.note(Catalog.TRUCKS[me.kind].oops, 1.8)
+	hud.load_l.text = "%s %d %%" % [Catalog.TRUCKS[me.kind].cargo, me.load_percent()] + ("  +" + _sec(_cargo_fine()) if _cargo_fine() > 0.0 else "") + dp
+	if me.load_left < _load_seen and state == S.RACE:
+		var fine := "  +%s, dafür leichter" % _sec(_cargo_fine()) if _cargo_fine() > 0.0 else ""
+		hud.note(Catalog.TRUCKS[me.kind].oops + fine, 2.2)
 	_load_seen = me.load_left
 	hud.dots = [[me.sim.p1, Catalog.PAINTS[paint_i]]]
 	if foe:

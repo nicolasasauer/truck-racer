@@ -9,7 +9,7 @@ func _initialize() -> void:
 	for q in 300:
 		var s: Array = []
 		for i in 2:
-			var t := TruckSim.new(); t.track = fl; t.configure(Catalog.TRUCKS[rng.randi() % 4]); s.append(t)
+			var t := TruckSim.new(); t.track = fl; t.configure(Catalog.TRUCKS[rng.randi() % 4]); t.set_cargo(rng.randf()); s.append(t)
 		var a0 := rng.randf() * TAU
 		s[0].place(Vector2.ZERO, 0.0); s[1].place(Vector2.from_angle(a0) * 17.0, a0 + PI + rng.randf_range(-0.5, 0.5))
 		if q % 3 == 0: s[1].place(Vector2(-3.0, 3.2), rng.randf_range(-0.12, 0.0))   # Seite an Seite

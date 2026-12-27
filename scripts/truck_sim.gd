@@ -35,6 +35,13 @@ const DRIFT_ANGLE := 0.6
 const SWING_ANGLE := 0.95   # Auflieger schwenkt weiter aus als die Zugmaschine
 const TOPS: Array[float] = [4.5, 8.5, 13.0, 18.0, 23.5, 34.0]   # Höchsttempo je Gang in m/s
 const SUB := 4
+# Leerer Auflieger: Was vom vollen Wert übrig bleibt (Masse, Achslasten, Halt, Luftwiderstand)
+const EMPTY_MASS := 0.5
+const EMPTY_REAR := 0.8      # die Hinterachse trägt weniger Auflieger mit
+const EMPTY_AXLE := 0.58
+const EMPTY_SIDE := 0.6       # hüpfende Räder halten die Spur schlechter
+const EMPTY_DRAG := 0.72
+const EMPTY_SWING := 1.4      # schwenkt beim Driften weiter aus
 
 var track: Track
 var p1 := Vector2.ZERO
@@ -62,6 +69,8 @@ var manual := false    # Handschaltung
 var gear := 1
 var rpm := 0.0         # 0..1, ab 1 im Begrenzer
 var points := 0.0      # Driftpunkte
+var cargo := 1.0       # 1 = voll beladen, 0 = leer
+var _m2_full := 11000.0
 var parked := false   # Feststellbremse nach dem Ziel
 var acc_long := 0.0
 var acc_lat := 0.0
@@ -73,13 +82,19 @@ func configure(t: Dictionary) -> void:
 	hitch = t.hitch
 	pin = t.pin
 	axle = t.axle
-	m2 = t.m2
-	i2 = m2 * (pin + axle) ** 2 * 0.225
+	_m2_full = t.m2
+	set_cargo(1.0)
 	power = t.power
 	pull = t.pull
 	drag = t.drag
 	grip = t.grip
 	steer_scale = t.steer
+
+## Weniger Ladung = leichterer Auflieger: zieht und bremst besser, das Heck wird unruhiger.
+func set_cargo(k: float) -> void:
+	cargo = clampf(k, 0.0, 1.0)
+	m2 = _m2_full * lerpf(EMPTY_MASS, 1.0, cargo)
+	i2 = m2 * (pin + axle) ** 2 * 0.225
 
 func shift(d: int) -> bool:
 	var g := clampi(gear + d, 1, 6)
@@ -169,7 +184,11 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 	loose = move_toward(loose, want, dt * (5.0 if want > loose else 1.6))
 	guard = maxf(loose, move_toward(guard, 0.0, dt * 0.5))
 	var side1 := lerpf(1.0, DRIFT_REAR, loose)
-	var side2 := lerpf(1.0, DRIFT_TRAILER, loose)
+	var side2 := lerpf(1.0, DRIFT_TRAILER, loose) * lerpf(EMPTY_SIDE, 1.0, cargo)
+	var load1 := 74000.0 * lerpf(EMPTY_REAR, 1.0, cargo)
+	var load2 := 66000.0 * lerpf(EMPTY_AXLE, 1.0, cargo)
+	var air := drag * lerpf(EMPTY_DRAG, 1.0, cargo)
+	var swing_max := SWING_ANGLE * lerpf(EMPTY_SWING, 1.0, cargo)
 	# Gas/Bremse, unter Schritttempo wird Bremse zu Rückwärtsgang
 	var torque := _gearbox()
 	var drive := 0.0
@@ -203,10 +222,10 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 		var n2 := Vector2(-f2.y, f2.x)
 		# Reifenkräfte
 		var ff := _axle(v1 + n1 * w1 * front, a1 + steer, 52000.0, 0.0, brk * BRAKE * 0.33, mu1)
-		var fr := _axle(v1 - n1 * w1 * rear, a1, 74000.0, drive, brk * BRAKE * 0.33, mu1, side1)
-		var ft := _axle(v2 - n2 * w2 * axle, a2, 66000.0, 0.0, brk * BRAKE * 0.34, mu2, side2)
-		var r1 := -v1 * (drag * v1.length() + roll1) - f1 * s1 * g * M1
-		var r2 := -v2 * (drag * 0.6 * v2.length() + roll2 * 0.6) - f2 * s2 * g * m2
+		var fr := _axle(v1 - n1 * w1 * rear, a1, load1, drive, brk * BRAKE * 0.33, mu1, side1)
+		var ft := _axle(v2 - n2 * w2 * axle, a2, load2, 0.0, brk * BRAKE * 0.34, mu2, side2)
+		var r1 := -v1 * (air * v1.length() + roll1) - f1 * s1 * g * M1
+		var r2 := -v2 * (air * 0.6 * v2.length() + roll2 * 0.6) - f2 * s2 * g * m2
 		v1 += (ff + fr + r1) / M1 * h
 		w1 += ((f1 * front).cross(ff) + (f1 * -rear).cross(fr)) / I1 * h
 		v2 += (ft + r2) / m2 * h
@@ -217,7 +236,7 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 		# Nach dem Loslassen zieht sie beide Teile wieder gerade.
 		if guard > 0.0 and v1.length() > 3.0:
 			w1 -= _limit(angle_difference(v1.angle(), a1), w1, DRIFT_ANGLE) * h
-			w2 -= _limit(angle_difference(v2.angle(), a2), w2, SWING_ANGLE) * h
+			w2 -= _limit(angle_difference(v2.angle(), a2), w2, swing_max) * h
 			v1 += v1.normalized() * loose * 1.6 * h
 			v2 += v2.normalized() * loose * 1.6 * h
 		# Königszapfen: Punkt auf beiden Körpern zusammenhalten
