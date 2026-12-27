@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Übersetzt die Bluetooth-Klasse und baut sie in Godots Android-Vorlage ein.
-# Braucht nur ein JDK (17+) und Python, kein Android-SDK. Lädt einmalig zwei Bibliotheken:
+# Braucht nur ein JDK (21+) und Python, kein Android-SDK. Lädt einmalig zwei Bibliotheken:
 #   android-all (Robolectric, Apache 2.0) als Android-Schnittstelle, r8/d8 (Google) als Übersetzer.
 set -euo pipefail
 cd "$(dirname "$0")/.."
