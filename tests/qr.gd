@@ -4,7 +4,7 @@ func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
 	if a[0] == "schreiben":
 		for t: Array in [["10.123.45.6"], ["192.168.43.1", "10.0.0.17"], ["192.168.178.254"]]:
-			var s := QR.pack(PackedStringArray(t))
+			var s := QR.pack(0xA7, PackedStringArray(t))
 			var m := QR.encode(s)
 			var im := Image.create(29, 29, false, Image.FORMAT_L8); im.fill(Color.WHITE)
 			for y in 21: for x in 21: if m[y * 21 + x]: im.set_pixel(x + 4, y + 4, Color.BLACK)
@@ -21,5 +21,5 @@ func _initialize() -> void:
 			elif s != "": print("FALSCH GELESEN ", f, " ", s)
 		for g in n: print("%s: %d von %d gelesen" % [g, ok.get(g, 0), n[g]])
 		print("Mittel %d ms je Bild" % (us / 1000 / DirAccess.get_files_at(a[1]).size()))
-		print(QR.unpack("HRC0A82B010A000011"))
+		print(QR.unpack("B0A7C0A82B010A000011"))
 	quit()

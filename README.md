@@ -31,10 +31,15 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 
 - `tests/drift.gd`, `tests/qr.gd`; `tests/aufnahme.gd` nach Änderungen an Fahrphysik oder Strecken neu laufen lassen
 
-## Bluetooth nachrüsten
-Das Spiel spricht nur mit Godots `MultiplayerPeer`. Ein Bluetooth-Peer wird in
-`net.gd` an `_use_peer()` übergeben, der Rest bleibt gleich.
-Kollision zwischen Spielern: `TruckSim.collide_truck()`, jedes Gerät stößt nur den eigenen LKW.
-Pro Zustand werden 9 Zahlen (36 Byte) übertragen, 20-mal pro Sekunde.
+## Multiplayer
+Der Gastgeber bietet WLAN/Hotspot (ENet) und Bluetooth gleichzeitig an, der Gast nimmt, was
+zuerst klappt. Der QR-Code enthält eine Spielkennung und die WLAN-Adressen.
+
+- **Bluetooth:** nur Android 12 und neuer, ohne Koppeln (BLE-Aussendung + L2CAP-Kanal).
+  Java in `android_bt/`, Zugriff über `scripts/bt_link.gd`, Anbindung an Godot in `scripts/bt_peer.gd`.
+- `tools/bt_build.sh` baut die Klasse in Godots Android-Vorlage ein, `tools/build.sh` ruft es selbst auf.
+- Kollision zwischen Spielern: `TruckSim.collide_truck()`, jedes Gerät stößt nur den eigenen LKW.
+- Pro Zustand gehen 9 Zahlen (36 Byte) übers Netz, 20-mal pro Sekunde.
+- Sitzungstest zu zweit: `GODOT=... tests/sitzung.sh`, mit `--funk` über nachgebildetes Bluetooth.
 
 Schrift: Barlow Condensed (OFL, siehe `fonts/OFL.txt`).
