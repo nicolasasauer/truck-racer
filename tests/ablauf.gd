@@ -95,7 +95,7 @@ func run() -> void:
 		await physics_frame
 		sw = maxf(sw, absf(sm.swing))
 	check("Anhänger schwenkt aus", sw > 5.0, "%.1f m/s quer" % sw)
-	check("Ladung fliegt heraus", g.me.load_left < g.me.load_max and g.cargo.items.size() > 0, "%d %% übrig" % g.me.load_percent())
+	check("Driften allein kostet keine Ladung", g.me.load_left == g.me.load_max, "%d %%" % g.me.load_percent())
 	touch(1, h._drift_c(), false); touch(2, Vector2(290, 560), false); g._reset_truck(); await wait(0.1)
 	await tap(find_btn(h.root, "Pause"))
 	var t0: float = g.t_race
@@ -115,6 +115,23 @@ func run() -> void:
 	g._reset_truck(); g._reset_truck()
 	check("Strafe steigt: 3 + 5 + 7", g.penalty == 15.0 and h.reset_b.text.ends_with("+9 s"), h.reset_b.text)
 	check("Zurücksetzen zur letzten gültigen Stelle", g.track.locate(sm.p1).y < 1.0 and absf(g.track.locate(sm.p1).x - fposmod(pr, g.track.length)) < 12.0)
+	# Unfälle: Jeder LKW verliert Ladung nur bei hartem Aufprall
+	for k in Catalog.TRUCKS.size():
+		g.me.set_model(k, Color.RED); g.me.refill()
+		var full: int = g.me.load_max
+		for v: float in [2.0, 9.0, 22.0]:
+			g.me.refill(); g.cargo.clear()
+			var o := Vector3.ZERO
+			for l in g.track.solids.values():
+				for q: Vector3 in l:
+					if q.z > 0.4 and g.track.inside(Vector2(q.x, q.y)): o = q
+			var f := Vector2.from_angle(0.7)
+			sm.place(Vector2(o.x, o.y) - f * (sm.front + 2.5), 0.7); sm.v1 = f * v; sm.v2 = sm.v1; sm.speed = v
+			for i in 50: await physics_frame
+			var gone: int = full - g.me.load_left
+			check("%s mit %d km/h gegen Baum" % [Catalog.TRUCKS[k].name, v * 3.6], gone == 0 if v < 3.0 else (gone > 0 and g.cargo.items.size() > 0), "%d von %d weg" % [gone, full])
+	g.me.set_model(g.truck_i, Catalog.PAINTS[g.paint_i])
+	g._reset_truck(); await wait(0.1)
 	# Falsche Richtung
 	sm.place(sm.p1, sm.a1 + PI); touch(1, h._gas_c(), true); await wait(3.0)
 	check("Falsche Richtung erkannt", h.hint_l.text == "Falsche Richtung", h.hint_l.text)

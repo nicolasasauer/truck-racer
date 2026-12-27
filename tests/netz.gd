@@ -130,8 +130,8 @@ func run() -> void:
 	check("Gegner nie weit weg von echter Position", far < 16.0, "max. %.1f m" % far)
 	if not hick: check("Gegner fährt flüssig", jerks < 25 and back < 5, "%d/500 unruhige Bilder, %d rückwärts, max. Abweichung %.1f m/s" % [jerks, back, mx])
 	# Ladungsverlust muss beim anderen ankommen
-	if role == "host": g.me.lose(12)
-	else: check("Verlorene Ladung beim Gegner sichtbar", await until(func(): return g.rival.load_left <= 28 and g.cargo.items.size() >= 12, 6), "%d Teile" % g.cargo.items.size())
+	if role == "host": g.me.lose(4)
+	else: check("Verlorene Ladung beim Gegner sichtbar", await until(func(): return g.rival.load_left <= 6 and g.cargo.items.size() >= 12, 6), "%d Teile" % g.cargo.items.size())
 	await wait(1.5)
 	to_end(60.0 if role == "host" else 160.0)
 	check("Ziel erreicht", await until(func(): return g.state == 4, 40), g.hud.fmt(g.my_time))

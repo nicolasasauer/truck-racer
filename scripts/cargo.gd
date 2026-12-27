@@ -3,7 +3,7 @@ extends Node3D
 ## Herausgeschleuderte Ladung: fliegt, springt, bleibt kurz liegen. Reine Optik,
 ## die Teile behindern niemanden.
 
-const MAX := 60
+const MAX := 110
 var track: Track
 var items: Array = []   # [Node, Tempo, Drehachse, Drehtempo, Alter, flüssig, Radius]
 var _meshes := {}
@@ -23,6 +23,9 @@ func _mesh(kind: int) -> ArrayMesh:
 			lp.box(Vector3.ZERO, Vector3(0.5, 0.4, 0.45), Color("8e867d"), Vector2(0.6, 0.7))
 			lp.box(Vector3(0.6, 0.1, 0.3), Vector3(0.3, 0.28, 0.32), Color("a89f94"), Vector2(0.7, 0.6))
 			lp.box(Vector3(-0.4, 0.0, -0.5), Vector3(0.34, 0.3, 0.3), Color("9b938a"), Vector2(0.6, 0.6))
+		4:   # abgesprengtes Tankblech
+			lp.box(Vector3.ZERO, Vector3(0.95, 0.07, 0.7), Color("c9ced0"), Vector2(0.7, 0.8))
+			lp.box(Vector3(0.1, 0.05, 0.1), Vector3(0.6, 0.05, 0.4), Color("8f979a"), Vector2(0.6, 0.5))
 		3:   # Fisch
 			lp.cyl(Vector3(0, 0, -0.75), Vector3(0, 0, -0.2), 0.08, 0.3, 6, Color("6fa3bf"))
 			lp.cyl(Vector3(0, 0, -0.2), Vector3(0, 0, 0.6), 0.3, 0.07, 6, Color("8fc0d4"))
@@ -42,6 +45,48 @@ func throw_out(kind: int, xf: Transform3D, vel: Vector3) -> void:
 	add_child(mi)
 	var ax := Vector3(randf_range(-0.4, 0.4), randf_range(-1, 1), randf_range(-1, 1)).normalized()
 	items.append([mi, vel, ax, randf_range(2.0, 6.0), 0.0, kind == 1, 0.22 if kind != 1 else 0.1])
+
+## Tankkammer platzt: Milchfontäne, Blechteile und eine kurze weiße Wolke
+func burst(at: Vector3, vel: Vector3, turn: Basis) -> void:
+	for i in 16:
+		var a := TAU * i / 16.0 + randf() * 0.3
+		var w := randf_range(1.5, 6.5)
+		throw_out(1, Transform3D(turn.scaled(Vector3.ONE * randf_range(0.6, 1.3)), at), vel + Vector3(cos(a) * w, randf_range(3.5, 10.0), sin(a) * w))
+	for i in 5:
+		throw_out(4, Transform3D(turn.rotated(Vector3.UP, randf() * TAU), at), vel + Vector3(randf_range(-6, 6), randf_range(5.0, 11.0), randf_range(-6, 6)))
+	var p := CPUParticles3D.new()
+	var sm := SphereMesh.new()
+	sm.radial_segments = 6
+	sm.rings = 3
+	sm.radius = 0.6
+	sm.height = 1.1
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	sm.material = m
+	p.mesh = sm
+	p.amount = 26
+	p.lifetime = 0.8
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.direction = Vector3.UP
+	p.spread = 100.0
+	p.initial_velocity_min = 3.0
+	p.initial_velocity_max = 9.0
+	p.damping_min = 6.0
+	p.damping_max = 9.0
+	p.gravity = Vector3(0, -2, 0)
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 2.0
+	var g := Gradient.new()
+	g.colors = PackedColorArray([Color(1, 1, 0.97, 0.9), Color(1, 1, 1, 0)])
+	p.color_ramp = g
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.position = at
+	add_child(p)
+	p.emitting = true
+	p.finished.connect(p.queue_free)
 
 func clear() -> void:
 	for it in items:

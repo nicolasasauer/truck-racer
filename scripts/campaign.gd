@@ -66,7 +66,7 @@ static func goal_text(i: int) -> String:
 		"duell":
 			return "Duell gegen Brenner\n3 Sterne: %s\n2 Sterne: vor Brenner (%s)" % [Hud.fmt(t[0]), Hud.fmt(t[1])]
 		"ladung":
-			return "Ladung behalten, Limit %s\n3 Sterne: %d %%\n2 Sterne: %d %%" % [Hud.fmt(t[2]), t[0], t[1]]
+			return "Heil ankommen: Ladung geht nur bei Unfällen verloren, Limit %s\n3 Sterne: %d %%\n2 Sterne: %d %%" % [Hud.fmt(t[2]), t[0], t[1]]
 	return "Driften\n3 Sterne: %d Punkte\n2 Sterne: %d Punkte" % [t[0], t[1]]
 
 static func goal_name(i: int) -> String:

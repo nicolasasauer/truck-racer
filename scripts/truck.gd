@@ -15,7 +15,8 @@ var load_max := 14
 var load_left := 14
 var cargo: Cargo       # Ablage für herausfliegende Teile
 var _logs_n: Array[Node3D] = []
-var _spill := 0.0
+var _tanks: Array[Dictionary] = []   # Tankkammern: {z, full, wreck, ok}
+var _shaken := 0.0                    # Pause, damit ein Unfall nur einmal zählt
 var quiet := false     # im Menü kein Motorlärm
 var sim := TruckSim.new()
 var track: Track
@@ -58,6 +59,7 @@ func set_model(k: int, paint: Color) -> void:
 	sim.configure(Catalog.TRUCKS[kind])
 	load_max = Catalog.TRUCKS[kind].units
 	_logs_n.clear()
+	_tanks.clear()
 	for n in [tractor, trailer]:
 		if n.get_parent():
 			n.queue_free()
@@ -269,20 +271,44 @@ func _logs(lp: LowPoly, paint: Color) -> void:
 				Color("8a5f42").lerp(Color("6c4a37"), rng.randf()), Color("e2b87f"))
 			_logs_n.append(_mesh(_body2, one.done(), _mat))
 
+## Tank aus einzelnen Kammern. Bei einem Aufprall platzt die nächstgelegene,
+## übrig bleibt eine aufgerissene Wanne.
 func _tank(lp: LowPoly, paint: Color) -> void:
 	_frame(lp, paint)
-	var a := -sim.pin - 0.6
-	var b := sim.axle + 1.6
-	lp.cyl(Vector3(0, 2.45, a), Vector3(0, 2.45, b), 1.16, 1.16, 12, Color("c9ced0"))
-	lp.cyl(Vector3(0, 2.45, a - 0.22), Vector3(0, 2.45, a), 0.8, 1.16, 12, Color("aeb5b8"))
-	lp.cyl(Vector3(0, 2.45, b), Vector3(0, 2.45, b + 0.22), 1.16, 0.8, 12, Color("aeb5b8"))
-	for q in 4:
-		var z := lerpf(a + 0.4, b - 0.4, q / 3.0)
-		lp.cyl(Vector3(0, 2.45, z - 0.09), Vector3(0, 2.45, z + 0.09), 1.2, 1.2, 12, paint)
-	lp.box(Vector3(0, 3.66, (a + b) / 2), Vector3(0.6, 0.1, b - a - 1.0), DARK)
-	for q in 3:
-		var z := lerpf(a + 1.4, b - 1.4, q / 2.0)
-		lp.cyl(Vector3(0, 3.6, z), Vector3(0, 3.92, z), 0.3, 0.3, 8, STEEL)
+	var n: int = Catalog.TRUCKS[kind].units
+	var a := -sim.pin - 0.75
+	var b := sim.axle + 1.75
+	var l := (b - a) / n
+	var metal := Color("c9ced0")
+	var inside := Color("7d8588")
+	lp.box(Vector3(0, 1.44, (a + b) / 2), Vector3(1.5, 0.16, b - a), DARK)
+	for q in n:
+		var z0 := a + q * l
+		var z1 := z0 + l
+		var m := (z0 + z1) / 2
+		var full := LowPoly.new()
+		var r0 := 0.86 if q == 0 else 1.16
+		var r1 := 0.86 if q == n - 1 else 1.16
+		full.cyl(Vector3(0, 2.6, z0 + 0.03), Vector3(0, 2.6, z1 - 0.03), r0, r1, 12, metal if q % 2 == 0 else metal.darkened(0.07), metal.darkened(0.25))
+		full.cyl(Vector3(0, 2.6, m - 0.07), Vector3(0, 2.6, m + 0.07), 1.19, 1.19, 12, paint)
+		full.cyl(Vector3(0, 3.7, m), Vector3(0, 3.92, m), 0.24, 0.24, 8, STEEL)
+		var wreck := LowPoly.new()
+		# untere Schale mit gezackter Risskante
+		for k in 7:
+			var t0 := PI * (0.98 + k * 0.149)
+			var t1 := t0 + PI * 0.149
+			var up := 0.18 if k in [0, 6] else 0.0
+			var p0 := Vector3(cos(t0) * 1.14, 2.6 + sin(t0) * 1.14 + up * (q % 3) * 0.6, 0)
+			var p1 := Vector3(cos(t1) * 1.14, 2.6 + sin(t1) * 1.14 + up * ((q + 1) % 3) * 0.6, 0)
+			var zz := Vector3(0, 0, z0 + 0.05)
+			var ze := Vector3(0, 0, z1 - 0.05)
+			wreck.quad(p0 + zz, p1 + zz, p1 + ze, p0 + ze, Vector3(0, 2.6, m), metal.darkened(0.15))
+			wreck.quad(p0 * Vector3(0.97, 1, 1) + zz + Vector3(0, 0.03, 0), p1 * Vector3(0.97, 1, 1) + zz + Vector3(0, 0.03, 0), p1 * Vector3(0.97, 1, 1) + ze + Vector3(0, 0.03, 0), p0 * Vector3(0.97, 1, 1) + ze + Vector3(0, 0.03, 0), Vector3(0, -9, m), inside)
+		wreck.box(Vector3(0, 1.62, m), Vector3(1.0, 0.06, l - 0.2), Color("f8f6ef"))   # Rest Milch
+		var fm := _mesh(_body2, full.done(), _mat)
+		var wm := _mesh(_body2, wreck.done(), _mat)
+		wm.hide()
+		_tanks.append({z = m, full = fm, wreck = wm, ok = true})
 
 func _tipper(lp: LowPoly, paint: Color) -> void:
 	_frame(lp, paint)
@@ -361,34 +387,66 @@ func _build_dust() -> void:
 
 func refill() -> void:
 	load_left = load_max
-	_spill = 0.55   # das erste Teil fliegt früh
+	_shaken = 0.0
 	for n in _logs_n:
 		n.show()
+	for t in _tanks:
+		t.ok = true
+		t.full.show()
+		t.wreck.hide()
 
 func load_percent() -> int:
 	return roundi(100.0 * load_left / load_max)
 
-## n Teile fliegen aus dem Auflieger, in die Richtung, in die er ausschwenkt.
+## Aufprall: Je härter, desto mehr geht verloren. Driften allein kostet nichts.
+const HIT_MIN := 3.5   # m/s quer zum Hindernis, darunter hält die Ladung
+
+static func loss_for(strength: float, total: int) -> int:
+	if strength < HIT_MIN:
+		return 0
+	return maxi(1, roundi(total * clampf((strength - 2.0) / 14.0, 0.0, 1.0) * 0.4))
+
+## n Teile fliegen beim Aufprall aus dem Auflieger, mit dem Schwung von vorher.
 func lose(n: int) -> void:
 	n = mini(n, load_left)
 	for i in n:
 		load_left -= 1
+		if kind == 1:
+			_burst()
+			continue
 		if load_left < _logs_n.size():
 			_logs_n[load_left].hide()
 		if cargo == null:
 			continue
 		var f := Vector2.from_angle(sim.a2)
-		var side: float = signf(sim.swing) if absf(sim.swing) > 1.0 else [-1.0, 1.0].pick_random()
+		var side: float = [-1.0, 1.0].pick_random()
 		var z := randf_range(-2.5, sim.axle + 0.6)
 		if kind == 0:
 			z = 0.0
 		elif kind == 3:
 			z = sim.axle + 2.0
-		var base := Vector2(sim.v2.x, sim.v2.y) * 0.85
-		var out: Vector2 = Vector2(-f.y, f.x) * side * randf_range(2.0, 5.0) - f * (2.0 if kind == 3 else 0.0)
+		var out: Vector2 = Vector2(-f.y, f.x) * side * randf_range(0.5, 3.5) - f * (2.0 if kind == 3 else 0.0)
 		var xf := trailer.transform
 		xf.origin = xf * Vector3(side * randf_range(0.2, 1.0), randf_range(2.6, 3.3), z)
-		cargo.throw_out(kind, xf, Vector3(base.x + out.x, randf_range(3.5, 7.0), base.y + out.y))
+		cargo.throw_out(kind, xf, Vector3(sim.hit_v.x * 0.8 + out.x, randf_range(3.0, 6.5), sim.hit_v.y * 0.8 + out.y))
+
+## Die heile Tankkammer, die dem Aufprall am nächsten liegt, platzt.
+func _burst() -> void:
+	var best := {}
+	for t in _tanks:
+		if t.ok and (best.is_empty() or absf(t.z - sim.hit_z) < absf(best.z - sim.hit_z)):
+			best = t
+	if best.is_empty():
+		return
+	best.ok = false
+	best.full.hide()
+	best.wreck.show()
+	if cargo:
+		cargo.burst(trailer.transform * Vector3(0, 2.7, best.z), Vector3(sim.hit_v.x, 0, sim.hit_v.y) * 0.6, trailer.basis)
+	if not remote:
+		_crash.volume_db = 0.0
+		_crash.pitch_scale = 0.7
+		_crash.play()
 
 ## Ohne Kollision scheint der andere LKW durch, solange beide ineinander stehen.
 func fade_near(o: TruckSim) -> void:
@@ -406,14 +464,10 @@ func fade_near(o: TruckSim) -> void:
 func drive(dt: float, thr: float, brk: float, st: float) -> void:
 	sim.step(dt, thr, brk, st)
 	throttle_vis = thr
-	# Je heftiger der Auflieger quer rutscht, desto mehr geht verloren
-	var wild := clampf((absf(sim.swing) - 3.0) / 9.0, 0.0, 1.0)
-	_spill += wild * wild * load_max * 0.17 * dt
-	if sim.hit > 6.0:
-		_spill += load_max * 0.06
-	if _spill >= 1.0:
-		lose(int(_spill))
-		_spill -= int(_spill)
+	_shaken -= dt
+	if sim.hit >= HIT_MIN and _shaken <= 0.0:
+		_shaken = 0.6
+		lose(loss_for(sim.hit, load_max))
 	if absf(sim.speed) > 1.0:
 		for o: float in [2.0, 0.0]:
 			if track.hit_posts(sim.p1 + Vector2.from_angle(sim.a1) * o * sim.front * 0.7, 1.7):
@@ -522,6 +576,7 @@ func _play_remote(dt: float) -> void:
 		refill()
 		load_left = left
 	elif left < load_left:
+		sim.hit_v = sim.v2
 		lose(load_left - left)
 
 func _pose(p: Vector2, ang: float, fo: float, ro: float, y_front := INF) -> Transform3D:
@@ -586,6 +641,7 @@ func _process(dt: float) -> void:
 		_air.play()
 	_was_brk = sim.braking
 	if sim.hit > 1.2 and not _crash.playing:
+		_crash.pitch_scale = 1.0
 		_crash.volume_db = clampf(-16.0 + sim.hit * 1.4, -16.0, 0.0)
 		_crash.play()
 	sim.hit = 0.0
