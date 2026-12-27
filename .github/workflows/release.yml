@@ -1,0 +1,88 @@
+name: Release
+# Neue Versionsnummer auf main (tools/version.sh per PR) → signierte APK und Windows-Version als Release.
+# Gibt es die Version schon als Release, passiert nichts. Bei PRs an den Build-Dateien läuft ein
+# Probebau mit Wegwerfschlüssel, ohne Release.
+on:
+  push:
+    branches: [main]
+    paths: [scripts/build_info.gd]
+  pull_request:
+    paths: ['.github/workflows/release.yml', 'tools/**', 'android_bt/**', 'export_presets.cfg']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  release:
+    name: ${{ github.event_name == 'pull_request' && 'Probebau' || 'Bauen und veröffentlichen' }}
+    if: github.event.repository.private && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -oP 'VERSION := "\K[^"]+' scripts/build_info.gd); build=$(grep -oP 'BUILD := \K\d+' scripts/build_info.gd)
+          echo "version=$version" >> "$GITHUB_OUTPUT"; echo "build=$build" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then echo "bauen=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/v$version")
+          case $code in
+            404) echo "bauen=1" >> "$GITHUB_OUTPUT";;
+            200) echo "::notice::Release v$version gibt es schon, nichts zu tun.";;
+            *) echo "::error::Releases nicht lesbar (HTTP $code)"; exit 1;;
+          esac
+      - name: Signierschlüssel
+        if: steps.v.outputs.bauen && github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::Secret KEYSTORE_BASE64 fehlt (Settings → Secrets and variables → Actions)."; exit 1; }
+          (umask 077; base64 -di <<< "$KEYSTORE_BASE64" > "$RUNNER_TEMP/holzlaster.keystore")
+          echo "CERT_SHA256=c65019666e406ba225aafb270d8beb25c88a66e231c0e1aa07372a428d74a25c" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.v.outputs.bauen
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        if: steps.v.outputs.bauen
+        with:
+          packages: platform-tools build-tools;35.0.0
+      - name: Wegwerfschlüssel für den Probebau
+        if: github.event_name == 'pull_request'
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/holzlaster.keystore" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Probebau"
+      - name: Godot und Vorlagen bereitstellen
+        if: steps.v.outputs.bauen
+        run: tools/ci_godot.sh --vorlagen
+      - name: Prüfungen
+        if: steps.v.outputs.bauen && github.event_name != 'pull_request'
+        run: tests/ci.sh
+      - name: Bauen
+        if: steps.v.outputs.bauen
+        env:
+          KEYSTORE: ${{ runner.temp }}/holzlaster.keystore
+        run: |
+          export LIB="$HOME/.cache/holzlaster-ci/lib"
+          tools/build.sh "$RUNNER_TEMP/release"; ls -la "$RUNNER_TEMP/release"
+      - name: Release anlegen
+        if: steps.v.outputs.bauen && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Holzlaster Rallye ${{ steps.v.outputs.version }} (Build ${{ steps.v.outputs.build }})
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            ${{ runner.temp }}/release/Holzlaster-Rallye.apk
+            ${{ runner.temp }}/release/Holzlaster-Rallye-Windows.zip
+      - name: Schlüssel entfernen
+        if: always()
+        run: rm -f "${RUNNER_TEMP:?}/holzlaster.keystore"
