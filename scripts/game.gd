@@ -4,6 +4,7 @@ extends Node3D
 enum S { MENU, LOBBY, COUNT, RACE, DONE }
 
 const START_S := -14.0
+const BEST_KEY := "zeit_v2"   # bei neuem Balancing hochzählen, alte Zeiten wären unschlagbar
 
 var state := S.MENU
 var track: Track
@@ -77,7 +78,7 @@ func _ready() -> void:
 	var cf := ConfigFile.new()
 	if cf.load("user://bestzeit.cfg") == OK:
 		for m in Catalog.MAPS:
-			bests[m.id] = float(cf.get_value(m.id, "zeit", 0.0))
+			bests[m.id] = float(cf.get_value(m.id, BEST_KEY, 0.0))
 		truck_i = clampi(int(cf.get_value("wahl", "lkw", 0)), 0, Catalog.TRUCKS.size() - 1)
 		paint_i = clampi(int(cf.get_value("wahl", "farbe", 0)), 0, Catalog.PAINTS.size() - 1)
 		map_i = clampi(int(cf.get_value("wahl", "strecke", 0)), 0, Catalog.MAPS.size() - 1)
@@ -832,7 +833,7 @@ func _finish() -> void:
 	elif record:
 		best = my_time
 		bests[track.map.id] = best
-		_save(track.map.id, {"zeit": best})
+		_save(track.map.id, {BEST_KEY: best})
 	hud.hint_l.text = ""
 	net.send_finish(my_time, me.load_percent(), me.sim.points)
 	hud.res_t.text = "Neue Bestzeit!" if record else "Im Ziel"

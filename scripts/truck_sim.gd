@@ -18,7 +18,7 @@ var pin := 4.0       # Königszapfen vor Schwerpunkt
 var axle := 2.2      # Achsen hinter Schwerpunkt
 # Abstimmung
 var power := 800000.0
-const DRIVE_MAX := 98000.0
+var pull := 98000.0     # größte Zugkraft, bestimmt den Antritt aus dem Stand
 const BRAKE := 135000.0
 var grip := 1.0
 var steer_scale := 1.0
@@ -76,6 +76,7 @@ func configure(t: Dictionary) -> void:
 	m2 = t.m2
 	i2 = m2 * (pin + axle) ** 2 * 0.225
 	power = t.power
+	pull = t.pull
 	drag = t.drag
 	grip = t.grip
 	steer_scale = t.steer
@@ -175,7 +176,7 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 	var brk := 0.0
 	if throttle > 0.0:
 		if speed > -0.8:
-			drive = throttle * torque * minf(DRIVE_MAX, power / maxf(absf(speed), 1.0))
+			drive = throttle * torque * minf(pull, power / maxf(absf(speed), 1.0))
 		else:
 			brk = throttle
 	if brake_in > 0.0:
@@ -183,7 +184,7 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 			brk = brake_in
 			drive = 0.0
 		elif speed > -5.0:
-			drive = -brake_in * DRIVE_MAX * 0.45
+			drive = -brake_in * pull * 0.45
 	if parked:
 		brk = 0.7
 		drive = 0.0
