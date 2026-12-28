@@ -132,6 +132,32 @@ func run() -> void:
 			check("%s mit %d km/h gegen Baum" % [Catalog.TRUCKS[k].name, v * 3.6], gone == 0 if v < 3.0 else (gone > 0 and g.cargo.items.size() > 0), "%d von %d weg" % [gone, full])
 	g.me.set_model(g.truck_i, Catalog.PAINTS[g.paint_i])
 	g._reset_truck(); await wait(0.1)
+	# Vibration: Rasten am Lenkregler
+	var hk = g.haptik
+	var got: Array = []
+	var pull := func(xs: Array) -> Array:
+		got.clear()
+		for x: float in xs:
+			drag(5, Vector2(200 + x * 125, 600)); await physics_frame; await physics_frame
+		return got.duplicate()
+	h.notch.connect(func(k: int) -> void: got.append(k))
+	touch(5, Vector2(200, 600), true); await wait(0.05)
+	check("Rasten beim Lenken", await pull.call([0.1, 0.2, 0.26, 0.3, 0.45, 0.52, 0.7, 0.8, 0.95, 1.0]) == [1, 2, 3, 4], str(got))
+	check("Zurück über die Mitte", await pull.call([0.9, 0.7, 0.45, 0.2, -0.1, -0.3, -1.0]) == [3, 2, 1, 0, -1, -4], str(got))
+	await pull.call([-0.6])
+	check("Zittern an der Raste klickt nur einmal", (await pull.call([-0.49, -0.52, -0.48, -0.51, -0.49, -0.5])).size() == 1, str(got))
+	check("Lenkung bleibt stufenlos", await pull.call([-0.37]) != null and absf(h.steer + 0.37) < 0.01, str(h.steer))
+	touch(5, Vector2(200, 600), false); await wait(0.1)
+	check("Loslassen klickt nicht", h.steer == 0.0)
+	hk.stop(); hk.log.clear(); hk.impact(10.0); hk.notch(2)
+	check("Aufprall geht vor Raste", hk.log.size() == 1 and hk.log[0][0] == Haptik.SCHLAG, str(hk.log))
+	hk.stop(); hk._hit_at = -9.0; hk.impact(3.0); hk.impact(14.0)
+	check("Harter Aufprall stärker als leichter", hk.log[-1][2] > hk.log[-2][2] and hk.log[-1][1] > hk.log[-2][1], str(hk.log))
+	await wait(0.6); hk.log.clear(); hk.cargo_lost(false); await wait(0.6)
+	check("Ladungsverlust rumpelt doppelt", hk.log.filter(func(e: Array) -> bool: return e[0] == Haptik.SCHLAG).size() == 2, str(hk.log))
+	h.vib_b.pressed.emit(); hk.log.clear(); hk.impact(14.0); hk.notch(1)
+	check("Vibration aus", not hk.on and hk.log.is_empty() and h.vib_b.text == "Vibration: aus")
+	h.vib_b.pressed.emit(); check("Vibration wieder an", hk.on and h.vib_b.text == "Vibration: an")
 	# Verlorene Ladung: leichterer Anhänger, dafür Zeitaufschlag
 	g.me.refill(); await wait(0.05)
 	var m_full: float = sm.m2
