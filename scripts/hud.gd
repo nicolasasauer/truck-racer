@@ -28,6 +28,8 @@ signal resume
 signal to_menu
 signal again
 signal mute(on: bool)
+signal vibrate(on: bool)
+signal notch(k: int)     # Lenkregler rastet: -4..4
 
 const INK := Color("16211f")
 const CREAM := Color("f6f0e2")
@@ -113,6 +115,9 @@ var dots: Array = []
 var _map_pts := PackedVector2Array()
 var _steer_id := -1
 var _steer_from := Vector2.ZERO
+var _notch := 0           # zuletzt gemeldete Raste, 99 = dazwischen
+var vib_on := true
+var vib_b: Button
 var _fingers := {}
 var _note_until := 0.0
 
@@ -281,7 +286,14 @@ func _build_panels() -> void:
 	_button(v, "Zu zweit", func() -> void: duo.emit())
 	var gb := _button(v, "Automatik", func() -> void: gearbox.emit(not manual))
 	gb.name = "Schaltung"
-	_button(v, "Ton: an", func() -> void: mute.emit(cb_text_toggle())).name = "Ton"
+	var sr := HBoxContainer.new()
+	v.add_child(sr)
+	var tb := _button(sr, "Ton: an", func() -> void: mute.emit(cb_text_toggle()))
+	tb.name = "Ton"
+	tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vib_b = _button(sr, "Vibration: an", func() -> void: vibrate.emit(not vib_on))
+	vib_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vib_b.visible = OS.has_feature("mobile")
 	_build_choice()
 
 	v = _panel("duo", true)
@@ -607,6 +619,20 @@ func cb_text_toggle() -> bool:
 	b.text = "Ton: aus" if off else "Ton: an"
 	return off
 
+func show_vibration(on: bool) -> void:
+	vib_on = on
+	vib_b.text = "Vibration: an" if on else "Vibration: aus"
+
+## Meldet, wenn der Regler über eine Raste (alle 25 %) gezogen wird. Die Lenkung selbst
+## bleibt stufenlos. Dieselbe Raste klickt erst wieder, wenn er deutlich weg war.
+func _click(from: float, to: float) -> void:
+	if absf(to * 4.0 - _notch) > 0.4:
+		_notch = 99
+	var k := int(floorf(to * 4.0 + 0.001)) if to > from else int(ceilf(to * 4.0 - 0.001))
+	if to != from and k != _notch and (k - from * 4.0) * signf(to - from) >= -0.001:
+		_notch = k
+		notch.emit(k)
+
 func show_panel(id: String) -> void:
 	for k: String in panels:
 		panels[k].visible = k == id
@@ -682,6 +708,13 @@ func _draw_pad() -> void:
 		pad.draw_circle(c + Vector2(130 * s, 0), 42.0, Color(INK, 0.35))
 		var q := c + Vector2(146 * s, 0)
 		pad.draw_colored_polygon(PackedVector2Array([q + Vector2(14 * s, 0), q + Vector2(-8 * s, -17), q + Vector2(-8 * s, 17)]), CREAM)
+	# Rasten: gefüllt bis dorthin, wo der Regler gerade steht
+	for k in range(-4, 5):
+		var on := k == 0 or (steer * signi(k) >= absi(k) * 0.25 - 0.001)
+		var from := c + Vector2(k * 27.5, -58)
+		var to := c + Vector2(k * 27.5, -72 if k % 4 else -80)
+		pad.draw_line(from + Vector2(0, 3), to - Vector2(0, 3), Color(INK, 0.75), 13.0)
+		pad.draw_line(from, to, Color("f0a830") if on else CREAM, 7.0)
 	pad.draw_circle(c + Vector2(steer * 110, 0), 50.0, CREAM if _steer_id >= 0 else Color(CREAM, 0.8))
 	for b: Array in [[_gas_c(), 98.0, gas, "Gas", Color("3f7f5f")], [_brake_c(), 76.0, brake, "Bremse", RED], [_drift_c(), 74.0, drift, "Drift", Color("c98a1e")]]:
 		pad.draw_circle(b[0], b[1] + 5.0, Color(CREAM, 0.75))
@@ -699,6 +732,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			if p.x < pad.size.x * 0.45 and _steer_id < 0:
 				_steer_id = e.index
 				_steer_from = p
+				_notch = 0
 			elif p.x >= pad.size.x * 0.45:
 				_fingers[e.index] = p
 		else:
@@ -712,7 +746,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			# Mitwandern, damit Gegenlenken sofort greift
 			var dx := clampf(p.x - _steer_from.x, -125.0, 125.0)
 			_steer_from.x = p.x - dx
+			var was := steer
 			steer = dx / 125.0
+			_click(was, steer)
 		elif _fingers.has(e.index):
 			_fingers[e.index] = p
 	_update_touch()

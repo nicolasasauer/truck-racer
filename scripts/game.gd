@@ -66,6 +66,7 @@ var _beep := AudioStreamPlayer.new()
 var _last_count := 9
 var _args := {}
 var _shake := 0.0
+var haptik := Haptik.new()
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -98,6 +99,16 @@ func _ready() -> void:
 		hud.show_bump(on)
 		_save("wahl", {"kollision": on})
 		_tell())
+	haptik.on = bool(cf.get_value("wahl", "vibration", true))
+	hud.show_vibration(haptik.on)
+	hud.vibrate.connect(func(on: bool) -> void:
+		haptik.on = on
+		hud.show_vibration(on)
+		haptik.impact(6.0)   # beim Einschalten gleich spüren
+		_save("wahl", {"vibration": on}))
+	hud.notch.connect(func(k: int) -> void:
+		if state in [S.COUNT, S.RACE] and not paused:
+			haptik.notch(k))
 	truck_i = int(_args.get("--truck", truck_i))
 	paint_i = int(_args.get("--farbe", paint_i))
 	map_i = int(_args.get("--map", map_i))
@@ -669,6 +680,7 @@ func _begin(st := -1) -> void:
 
 func _pause() -> void:
 	paused = true
+	haptik.stop()
 	hud.show_session(net.session())
 	hud.panels["pause"].find_child("Neu", true, false).visible = not net.active or net.is_host()
 	hud.show_panel("pause")
@@ -735,6 +747,7 @@ func _bot() -> Vector3:
 func _physics_process(dt: float) -> void:
 	if paused and not net.active:
 		return
+	haptik.step(dt)
 	var thr := 0.0
 	var brk := 0.0
 	var st := 0.0
@@ -750,6 +763,7 @@ func _physics_process(dt: float) -> void:
 				_beep.stream = load("res://audio/%s.wav" % ("beep" if n > 0 else "go"))
 				_beep.volume_db = -10.0
 				_beep.play()
+				haptik.count(n)
 			hud.big_l.text = str(n) if n > 0 else "Los!"
 			brk = 0.0
 			if t_count < 1.0:
@@ -778,6 +792,8 @@ func _physics_process(dt: float) -> void:
 		me.drive(dt, thr, brk, st)
 	_bump_trucks()
 	if state == S.RACE:
+		haptik.impact(me.sim.hit)
+		haptik.ride(me.sim, dt)
 		_track_progress(dt, thr)
 	if foe and state in [S.RACE, S.DONE]:
 		if state == S.DONE:
@@ -921,6 +937,7 @@ func _hud_update() -> void:
 	if me.load_left < _load_seen and state == S.RACE:
 		var fine := "  +%s, dafür leichter" % _sec(_cargo_fine()) if _cargo_fine() > 0.0 else ""
 		hud.note(Catalog.TRUCKS[me.kind].oops + fine, 2.2)
+		haptik.cargo_lost(me.kind == 1)
 	_load_seen = me.load_left
 	hud.dots = [[me.sim.p1, Catalog.PAINTS[paint_i]]]
 	if foe:

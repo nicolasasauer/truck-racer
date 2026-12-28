@@ -23,6 +23,9 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 | `scripts/hud.gd` | Menüs und Touch-Steuerung |
 | `scripts/game.gd` | Spielablauf, Kamera, Autopilot |
 
+## Vibration
+Stärken und Dauern stehen gesammelt in `scripts/haptik.gd`. Der Lenkregler rastet alle 25 % spürbar, lenkt aber stufenlos.
+
 ## Tests
 - `tests/ladung.gd` vergleicht jeden LKW voll, halb voll und leer. `tests/balance.gd -- --ladung=0` misst Rundenzeiten mit leerem Anhänger: Der Vorteil muss unter dem Aufschlag von 10 s bleiben (`_cargo_fine` in `game.gd`).
 - `GODOT=/pfad/godot tests/ci.sh` führt alle automatischen Prüfungen ohne Bildschirm aus. Dasselbe Skript läuft bei jedem PR und auf `main` über den eigenen Runner (`.github/workflows/ci.yml`).
