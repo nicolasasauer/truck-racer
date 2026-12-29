@@ -36,6 +36,17 @@ lauf kollision tests/kollision.gd
 grep -q " 0 am Ende verkeilt, 0 ungültig" "$OUT/kollision.txt" || { echo "FEHLER  kollision: LKWs verkeilt oder ungültig"; bad=$((bad + 1)); }
 sitzung sitzung-wlan
 if grep -q -- --funk tests/sitzung.gd; then sitzung sitzung-funk --funk; fi
+if command -v cargo >/dev/null; then
+	export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/holzlaster-ci/server}
+	(cd server && cargo test -q && cargo build -q --release) >"$OUT/server.txt" 2>&1; rc=$?
+	melde server "$OUT/server.txt" $rc
+	if [ $rc -eq 0 ]; then
+		"$CARGO_TARGET_DIR/release/holzlaster-server" 127.0.0.1:47119 >"$OUT/server-lauf.txt" 2>&1 & SRV=$!
+		sleep 0.5; lauf vermittlung tests/vermittlung.gd; kill "$SRV"; wait "$SRV" 2>/dev/null
+	fi
+else
+	echo "--      server übersprungen (kein Rust auf diesem Rechner)"
+fi
 if [ -d android_bt/test ] && command -v javac >/dev/null; then
 	T=$(mktemp -d)
 	{ javac -encoding UTF-8 -d "$T" android_bt/src/eu/nicolasiot/holzlaster/Frames.java android_bt/test/FramesTest.java &&
