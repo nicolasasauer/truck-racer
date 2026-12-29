@@ -31,7 +31,11 @@ const MAX_FOLD := 1.35
 # Driften: Halt der Hinterachsen und des Aufliegers sowie größter Driftwinkel
 const DRIFT_REAR := 0.5
 const DRIFT_TRAILER := 0.5
-const DRIFT_ANGLE := 0.6
+const DRIFT_ANGLE := 0.5
+# Quer stehend verliert der LKW Tempo. Diese Hilfe ersetzt einen Teil davon, aber nur bis
+# zum Tempo, mit dem der Drift begann: Der Knopf macht nie schneller als Gas.
+const DRIFT_KEEP := 1.6       # m/s²
+const DRIFT_TURN := 0.5       # zieht die Fahrtrichtung zur Nase: enge Kurven gelingen quer besser
 const SWING_ANGLE := 0.95   # Auflieger schwenkt weiter aus als die Zugmaschine
 const TOPS: Array[float] = [4.5, 8.5, 13.0, 18.0, 23.5, 34.0]   # Höchsttempo je Gang in m/s
 const SUB := 4
@@ -63,6 +67,7 @@ var offroad := false
 var drift := false    # Drift-Knopf gehalten
 var loose := 0.0      # 0 = voller Halt, 1 = Heck und Auflieger rutschen
 var steer_want := 0.0 # Lenkwunsch -1..1
+var drift_v := 0.0     # Tempo beim Beginn des Drifts
 var guard := 0.0      # Fahrhilfe, klingt nach dem Drift langsam ab
 var swing := 0.0      # Quertempo des Aufliegerhecks in m/s
 var manual := false    # Handschaltung
@@ -137,6 +142,7 @@ func place(p: Vector2, ang: float) -> void:
 	slip = 0.0
 	loose = 0.0
 	guard = 0.0
+	drift_v = 0.0
 	swing = 0.0
 	acc_long = 0.0
 	acc_lat = 0.0
@@ -181,6 +187,8 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 	steer = move_toward(steer, steer_in * top, dt * 1.5)
 	# Drift lässt das Heck schnell los und fängt es sanft wieder
 	var want := 1.0 if drift and speed > 5.0 and not parked else 0.0
+	if loose == 0.0:
+		drift_v = v1.length()
 	loose = move_toward(loose, want, dt * (5.0 if want > loose else 1.6))
 	guard = maxf(loose, move_toward(guard, 0.0, dt * 0.5))
 	var side1 := lerpf(1.0, DRIFT_REAR, loose)
@@ -237,8 +245,15 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 		if guard > 0.0 and v1.length() > 3.0:
 			w1 -= _limit(angle_difference(v1.angle(), a1), w1, DRIFT_ANGLE) * h
 			w2 -= _limit(angle_difference(v2.angle(), a2), w2, swing_max) * h
-			v1 += v1.normalized() * loose * 1.6 * h
-			v2 += v2.normalized() * loose * 1.6 * h
+			var beta := angle_difference(v1.angle(), a1)
+			var quer := loose * smoothstep(0.1, 0.35, absf(beta))
+			var help := quer * track.grip / 0.95
+			var bend := quer * DRIFT_TURN * clampf(beta, -0.45, 0.45) * h
+			v1 = v1.rotated(bend)
+			v2 = v2.rotated(bend)
+			if v1.length() < drift_v:
+				v1 += v1.normalized() * help * DRIFT_KEEP * h
+				v2 += v2.normalized() * help * DRIFT_KEEP * h
 		# Königszapfen: Punkt auf beiden Körpern zusammenhalten
 		var ra := -f1 * hitch
 		var rb := f2 * pin
