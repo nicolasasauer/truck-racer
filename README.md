@@ -23,6 +23,9 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
 | `scripts/hud.gd` | Menüs und Touch-Steuerung |
 | `scripts/game.gd` | Spielablauf, Kamera, Autopilot |
 
+## Webseite
+`website/` ist eine einzelne Seite ohne Bibliotheken. `tools/webseite.sh zielordner [ordner-mit-apk]` trägt die Version ein und legt APK und Windows-Version daneben, der Zielordner kommt so auf den Webserver.
+
 ## Vibration
 Stärken und Dauern stehen gesammelt in `scripts/haptik.gd`. Der Lenkregler rastet alle 25 % spürbar, lenkt aber stufenlos.
 

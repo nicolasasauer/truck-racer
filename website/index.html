@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holzlaster Rallye</title>
+<meta name="description" content="LKW-Rallye fürs Handy: vier Laster, drei Strecken und ein Anhänger, der ausschwenkt.">
+<meta name="theme-color" content="#16211f">
+<link rel="icon" href="icon.png">
+<style>
+@font-face { font-family: Titel; src: url(titel.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Lauftext; src: url(text.woff2) format("woff2"); font-display: swap; }
+:root { --tinte: #16211f; --papier: #f6f0e2; --rot: #b93a28; --rand: 84px; }
+* { box-sizing: border-box; margin: 0; }
+body { background: #8c9630; color: var(--tinte); font: 500 1.06rem/1.55 Lauftext, system-ui, sans-serif; }
+canvas { position: fixed; inset: 0 0 auto; width: 100%; height: 100lvh; z-index: -1; }
+h1, h2, .knopf { font-family: Titel, Impact, sans-serif; font-style: italic; font-weight: 800; line-height: .95; text-wrap: balance; }
+header { position: relative; height: 100svh; min-height: 560px; display: flex; flex-direction: column; justify-content: space-between; padding: clamp(24px, 5vw, 64px);
+  background: linear-gradient(#16211fd9, #16211f00 52%, #16211f00 70%, #16211f99), url(wald.webp) 52% 60% / cover; color: var(--papier); }
+h1 { font-size: clamp(4.2rem, 17vw, 11rem); line-height: .82; letter-spacing: -.01em; }
+header p { max-width: 26ch; font-size: 1.2rem; line-height: 1.4; margin-top: 1.8rem; }
+.knopf { display: inline-block; padding: .55em .8em .6em; font-size: 1.65rem; color: var(--papier); background: var(--rot); text-decoration: none; border-radius: 6px; }
+.knopf:hover { background: #9c2d1d; }
+.knopf.leise { background: none; color: inherit; box-shadow: inset 0 0 0 2px; }
+:focus-visible { outline: 3px solid #f0a830; outline-offset: 3px; }
+.zeile { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+main { padding: 46vh 0 30vh; display: grid; gap: 52vh; }
+section { width: min(calc(100% - var(--rand) - 12px), 620px); margin-left: 12px; background: var(--papier); border-radius: 10px; overflow: hidden; }
+section:nth-child(even) { margin-left: auto; margin-right: 12px; }
+section img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: 50% 80%; }
+section > div { padding: 22px 20px 26px; }
+h2 { font-size: clamp(2.3rem, 9vw, 3.6rem); margin-bottom: .7rem; }
+section p + p { margin-top: .8rem; }
+dt { font: italic 800 1.5rem/1 Titel, sans-serif; margin-top: 1rem; }
+ol { padding-left: 1.3em; margin: 1.1rem 0; }
+li { margin: .4rem 0; }
+.klein { font-size: .93rem; }
+@media (min-width: 900px) {
+  :root { --rand: 40vw; }
+  section { margin-left: 7vw; }
+  section:nth-child(even) { margin-right: 7vw; }
+  section > div { padding: 30px 34px 36px; }
+}
+</style>
+</head>
+<body>
+<canvas id="piste" aria-hidden="true"></canvas>
+<header>
+  <div>
+    <h1>Holzlaster<br>Rallye</h1>
+    <p>LKW-Rallye fürs Handy. Vorne fährst du, hinten macht der Anhänger, was er will.</p>
+  </div>
+  <div class="zeile">
+    <a class="knopf" href="Holzlaster-Rallye.apk" download>APK laden</a>
+    <span>Version <b data-version>0.11.0</b> für Android</span>
+  </div>
+</header>
+<main>
+  <section data-land="wald">
+    <img src="kiesel.webp" alt="Grüner Kipper auf einer Schotterpiste im Schwarzwald" loading="lazy" width="1280" height="720">
+    <div>
+      <h2>Quer ist manchmal kürzer</h2>
+      <p>Driftknopf drücken, das Heck löst sich, der Anhänger schwenkt nach außen. In engen Kehren kommst du so schneller herum. Geradeaus bringt es gar nichts.</p>
+      <p>Übertreib es nicht, sonst überholt dich dein eigener Auflieger.</p>
+    </div>
+  </section>
+  <section data-land="wald">
+    <div>
+      <h2>Vier Laster, vier Launen</h2>
+      <dl>
+        <dt>Tannenbär</dt><dd>Fährt Holz und verzeiht viel.</dd>
+        <dt>Langnase</dt><dd>Tankzug mit Haube. Am schnellsten, auf Schnee zickig.</dd>
+        <dt>Kiesel</dt><dd>Kurzer Kipper, flott aus der Kurve, wenig Endtempo.</dd>
+        <dt>Polarfuchs</dt><dd>Kühlzug. Klebt auf der Straße, kommt schwer in Fahrt.</dd>
+      </dl>
+    </div>
+  </section>
+  <section data-land="canyon">
+    <img src="canyon.webp" alt="Blauer Tankzug im Roten Canyon" loading="lazy" width="1280" height="720">
+    <div>
+      <h2>Ladung weg? Dann eben schneller</h2>
+      <p>Wer irgendwo gegenfährt, verliert Fracht. Leer beschleunigt der Laster besser und bremst kürzer, aber das Heck wird unruhig. Und im Ziel kostet jede fehlende Stange Holz Zeit.</p>
+    </div>
+  </section>
+  <section data-land="winter">
+    <img src="winter.webp" alt="Kühlzug auf dem verschneiten Winterpass" loading="lazy" width="1280" height="720">
+    <div>
+      <h2>Allein oder zu zweit</h2>
+      <p>15 Etappen Kampagne, solo oder als Team. Oder ihr fahrt gegeneinander: beide ins selbe WLAN oder in den Hotspot, QR-Code scannen, los.</p>
+      <p>Rempeln könnt ihr ein- und ausschalten. Aus Freundschaft.</p>
+    </div>
+  </section>
+  <section data-land="winter" id="laden">
+    <div>
+      <h2>Einsteigen</h2>
+      <ol>
+        <li>APK auf dem Handy laden und öffnen.</li>
+        <li>Android fragt einmal, ob du Apps aus dieser Quelle installieren möchtest. Erlauben.</li>
+        <li>Zu zweit braucht ihr beide dieselbe Version.</li>
+      </ol>
+      <div class="zeile">
+        <a class="knopf" href="Holzlaster-Rallye.apk" download>APK laden</a>
+        <a class="knopf leise" href="Holzlaster-Rallye-Windows.zip" download>Für Windows</a>
+      </div>
+      <p class="klein" style="margin-top:1rem">Version <b data-version>0.11.0</b>. Am PC fährst du mit WASD und schaltest auf Wunsch selbst mit Q und E.</p>
+    </div>
+  </section>
+</main>
+<script>
+// Die Piste schlängelt sich um die Karten, der LKW fährt mit dem Scrollen mit.
+const cv = document.getElementById("piste"), c = cv.getContext("2d");
+const ruhig = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const LAND = {
+  wald:   { boden: [140,150,48],  saum: [214,219,136], weg: [236,208,160], spur: [205,164,112] },
+  canyon: { boden: [190,78,42],   saum: [238,196,142], weg: [244,216,166], spur: [214,164,110] },
+  winter: { boden: [176,194,236], saum: [246,249,255], weg: [208,218,243], spur: [160,176,216] } };
+let W, H, S, punkte = [], baeume = [], spuren = [], staub = [], holz = [];
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), rgb = (f, a = 1) => `rgba(${f.map(Math.round)},${a})`;
+const weich = t => t * t * (3 - 2 * t);
+
+function bauen() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight; cv.width = W * d; cv.height = H * d; c.setTransform(d, 0, 0, d, 0, 0);
+  S = W < 900 ? .82 : 1.7;
+  const kopf = document.querySelector("header").offsetHeight;
+  punkte = [{ y: kopf - 200, x: W * .5, land: "wald" }, { y: kopf + H * .12, x: W * .5, land: "wald" }];
+  for (const s of document.querySelectorAll("section")) {
+    const r = s.getBoundingClientRect(), o = r.top + scrollY, x = r.left > W - r.right ? r.left / 2 : (r.right + W) / 2;
+    for (const y of [o + 10, o + r.height - 10]) punkte.push({ y, x, land: s.dataset.land });
+  }
+  punkte.push({ y: document.documentElement.scrollHeight + 400, x: W * .5, land: "winter" });
+  baeume = []; let z = 7; const zufall = () => (z = z * 16807 % 2147483647) / 2147483647;
+  const ende = document.documentElement.scrollHeight;
+  for (let i = 0, n = ende * W / (W < 900 ? 9000 : 15000); i < n; i++) {
+    const y = kopf + zufall() * (ende - kopf), x = zufall() * W, g = (9 + zufall() * 13) * S;
+    // Abstand quer zur Piste, auch wenn sie schräg verläuft
+    if (Math.abs(x - weg(y)) / Math.hypot(1, (weg(y + 9) - weg(y - 9)) / 18) > 36 * S + g) baeume.push({ x, y, g, w: zufall() * 6, land: ort(y).land, art: zufall() });
+  }
+  baeume.sort((a, b) => a.y - b.y); spuren = [];
+}
+function ort(y) {
+  let i = 1; while (i < punkte.length - 1 && punkte[i].y < y) i++;
+  const a = punkte[i - 1], b = punkte[i], t = weich(Math.min(1, Math.max(0, (y - a.y) / (b.y - a.y))));
+  return { x: a.x + (b.x - a.x) * t, a: LAND[a.land], b: LAND[b.land], t, land: t < .5 ? a.land : b.land };
+}
+const weg = y => ort(y).x + Math.sin(y / (70 * S)) * 5 * S;
+const farbe = (o, n) => mix(o.a[n], o.b[n], o.t);
+
+function vieleck(x, y, r, n, dreh, f) {
+  c.beginPath(); for (let i = 0; i < n; i++) c.lineTo(x + Math.cos(dreh + i / n * 6.283) * r, y + Math.sin(dreh + i / n * 6.283) * r);
+  c.closePath(); c.fillStyle = f; c.fill();
+}
+function baum(b, oben) {
+  const y = b.y - oben; if (y < -40 || y > H + 40) return;
+  vieleck(b.x + b.g * .5, y + b.g * .45, b.g, 7, b.w, "rgba(20,30,40,.22)");
+  if (b.land === "canyon") { vieleck(b.x, y, b.g * .75, 6, b.w, "#8f331b"); vieleck(b.x - 1, y - 2, b.g * .5, 6, b.w + .4, "#d9683a"); return; }
+  const p = b.land === "winter" ? ["#1d3350", "#5b7fb4", "#eaf1ff"] : b.art > .82 ? ["#b9630f", "#e0861a", "#f6a93a"] : ["#1c4a33", "#2b6844", "#3f8455"];
+  p.forEach((f, i) => vieleck(b.x - i, y - i * 1.5, b.g * (1 - i * .32), 7, b.w + i * .5, f));
+}
+function band(oben, breite, n, dx = 0) {
+  const st = 12;
+  for (let y = -st; y < H + st; y += st) {
+    const w = y + oben, o = ort(w), x1 = weg(w), x2 = weg(w + st + 1), l = Math.hypot(x2 - x1, st), nx = st / l, ny = -(x2 - x1) / l;
+    c.strokeStyle = rgb(farbe(o, n)); c.lineWidth = breite; c.lineCap = "round";
+    c.beginPath(); c.moveTo(x1 + nx * dx, y + ny * dx); c.lineTo(x2 + nx * dx, y + st + 1 + ny * dx); c.stroke();
+  }
+}
+// Zugmaschine folgt dem Weg, der Anhänger hängt an einer gedämpften Feder und schwingt nach
+const lkw = { y: 0, wink: 1.57, hinten: 1.57, dreh: 0, tempo: 0 };
+function fahren(dt) {
+  const ziel = Math.max(scrollY + H * .56, punkte[1].y - H * .1), alt = lkw.y || ziel;
+  lkw.y = ruhig ? ziel : alt + (ziel - alt) * Math.min(1, dt * 5);
+  if (Math.abs(ziel - lkw.y) > H * 1.5) lkw.y = ziel;
+  lkw.tempo = (lkw.y - alt) / dt;
+  const tan = Math.atan2(6, weg(lkw.y + 3) - weg(lkw.y - 3)), vor = Math.atan2(6, weg(lkw.y + 63 * S) - weg(lkw.y + 57 * S));
+  const v = Math.min(1, Math.abs(lkw.tempo) / 500);
+  lkw.wink += (tan + (vor - tan) * .55 * v - lkw.wink) * Math.min(1, dt * 9);
+  lkw.dreh += ((lkw.wink - lkw.hinten) * 46 - lkw.dreh * 5.5) * dt;
+  lkw.hinten += lkw.dreh * dt;
+  if (ruhig) { lkw.wink = lkw.hinten = tan; }
+  const x = weg(lkw.y), hx = x - Math.cos(lkw.hinten) * 62 * S, hy = lkw.y - Math.sin(lkw.hinten) * 62 * S;
+  const quer = Math.abs(lkw.wink - lkw.hinten);
+  if (quer > .12 && v > .1 && !ruhig) {
+    for (const s of [-8, 8]) spuren.push({ x: hx - Math.sin(lkw.hinten) * s * S, y: hy + Math.cos(lkw.hinten) * s * S });
+    if (spuren.length > 900) spuren.splice(0, 2);
+    if (Math.random() < quer * 2) staub.push({ x: hx, y: hy, vx: (Math.random() - .5) * 50, vy: -30 * Math.random(), r: 5 * S, t: 1, w: Math.random() * 6 });
+  }
+  return x;
+}
+function kasten(l, r, b, f) { c.fillStyle = f; c.fillRect(l * S, -b / 2 * S, (r - l) * S, b * S); }
+function malen(oben, x) {
+  const g = c.createLinearGradient(0, 0, 0, H);
+  for (let i = 0; i <= 8; i++) g.addColorStop(i / 8, rgb(farbe(ort(oben + H * i / 8), "boden")));
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  band(oben, 62 * S, "saum"); band(oben, 50 * S, "weg"); band(oben, 5 * S, "spur", -10 * S); band(oben, 5 * S, "spur", 10 * S);
+  c.fillStyle = "rgba(70,45,25,.3)"; for (const s of spuren) c.fillRect(s.x - 2 * S, s.y - oben - 2 * S, 4 * S, 4 * S);
+  for (const b of baeume) baum(b, oben);
+  const y = lkw.y - oben;
+  for (const [dx, dy, f] of [[7 * S, 6 * S, true], [0, 0, false]]) {   // erst Schatten, dann Laster
+    c.save(); c.translate(x + dx, y + dy); c.rotate(lkw.hinten);
+    if (f) kasten(-74, 2, 22, "rgba(20,30,40,.28)");
+    else {
+      kasten(-74, 2, 20, "#2a2f2e");
+      ["#7a4526", "#8f5530", "#6b3a1f", "#9a6038", "#7d4828"].forEach((h, i) => { if (i < 5 - holz.length) { c.fillStyle = h; c.fillRect(-72 * S, (-9.5 + i * 3.9) * S, 66 * S, 3.4 * S); c.fillStyle = "#e9c987"; c.fillRect(-73 * S, (-9.5 + i * 3.9) * S, 2.5 * S, 3.4 * S); } });
+      c.fillStyle = "#f6f0e2"; for (const p of [-60, -18]) c.fillRect(p * S, -11 * S, 2 * S, 22 * S);
+      kasten(-75, -73, 18, "#c5402e");
+    }
+    c.restore(); c.save(); c.translate(x + dx, y + dy); c.rotate(lkw.wink);
+    if (f) kasten(-6, 30, 22, "rgba(20,30,40,.28)");
+    else { kasten(-6, 10, 14, "#2a2f2e"); kasten(8, 30, 21, "#c0452c"); kasten(11, 21, 17, "#d95a3d"); kasten(23, 28, 18, "#22343a"); kasten(8, 10, 21, "#f6f0e2"); }
+    c.restore();
+  }
+  for (const p of staub) vieleck(p.x, p.y - oben, p.r, 6, p.w, `rgba(240,222,190,${p.t * .55})`);
+  for (const p of holz) { c.save(); c.translate(p.x, p.y - oben); c.rotate(p.w); c.fillStyle = "#8f5530"; c.fillRect(-33 * S * p.h, -2 * S * p.h, 66 * S * p.h, 4 * S * p.h); c.restore(); }
+}
+let letzte = 0, wach = 0;
+function bild(jetzt) {
+  const dt = Math.min(.033, Math.max(.001, (jetzt - letzte) / 1000)); letzte = jetzt;
+  const x = fahren(dt);
+  staub = staub.filter(p => (p.t -= dt * 1.1) > 0); for (const p of staub) { p.x += p.vx * dt; p.y += p.vy * dt; p.r += 16 * S * dt; }
+  holz = holz.filter(p => (p.t += dt) < 6); for (const p of holz) if (p.t < .9) { p.x += p.vx * dt; p.y += p.vy * dt; p.w += 7 * dt; p.h = 1 + Math.sin(p.t / .9 * 3.14) * .5; }
+  malen(scrollY, x);
+  // Nur zeichnen, solange sich etwas bewegt: schont den Akku
+  if (Math.abs(lkw.tempo) > 2 || Math.abs(lkw.dreh) > .02 || staub.length || holz.length) wach = jetzt;
+  jetzt - wach < 400 ? requestAnimationFrame(bild) : laeuft = false;
+}
+let laeuft = false;
+function los() { if (!laeuft) { laeuft = true; wach = letzte = performance.now(); requestAnimationFrame(bild); } }
+addEventListener("scroll", los, { passive: true });
+let breit = 0;
+new ResizeObserver(() => { breit = innerWidth; bauen(); los(); }).observe(document.body);
+addEventListener("resize", () => { if (innerWidth !== breit) { breit = innerWidth; bauen(); los(); } });
+// Den LKW antippen kostet ihn einen Stamm
+addEventListener("pointerdown", e => {
+  if (ruhig || e.target.closest("a, section, header") || holz.length > 4 || Math.hypot(e.clientX - weg(lkw.y), e.clientY - lkw.y + scrollY + 25 * S) > 60 * S) return;
+  const s = Math.random() < .5 ? -1 : 1;
+  holz.push({ x: weg(lkw.y), y: lkw.y - 35 * S, vx: s * (90 + Math.random() * 60) * S, vy: (Math.random() - .5) * 120, w: lkw.hinten, h: 1, t: 0 }); lkw.dreh -= s * 3; los();
+});
+document.fonts.ready.then(() => { bauen(); los(); });
+</script>
+</body>
+</html>
