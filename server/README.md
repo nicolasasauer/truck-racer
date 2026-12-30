@@ -17,7 +17,7 @@ curl -fLO https://raw.githubusercontent.com/nicolasasauer/truck-racer/main/serve
 bash einrichten.sh
 ```
 
-Dasselbe Skript aktualisiert ihn später. Danach einen DNS-Eintrag vom Typ A für `spiel.nicolas-iot.eu` auf die IP des VPS setzen, bei Cloudflare mit **grauer Wolke (DNS only)**: Durch die orange Wolke kommt kein UDP. Der Name steht in `scripts/net.gd`.
+Dasselbe Skript aktualisiert ihn später. Danach einen DNS-Eintrag vom Typ A für `truckracer.nicolas-iot.eu` auf die IP des VPS setzen, bei Cloudflare mit **grauer Wolke (DNS only)**: Durch die orange Wolke kommt kein UDP. Der Name steht in `scripts/net.gd`.
 
 ## Lizenz
 

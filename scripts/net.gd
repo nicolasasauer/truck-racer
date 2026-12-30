@@ -25,7 +25,7 @@ const REPLY := "HOLZLASTER!%d"
 
 ## Adresse des Vermittlungsservers. Steckt in jeder installierten App: Zieht der Server um,
 ## nur den DNS-Eintrag ändern, nicht den Namen.
-static var server := "spiel.nicolas-iot.eu"
+static var server := "truckracer.nicolas-iot.eu"
 static var server_port := PORT
 const TELL := "HLR1 "
 
