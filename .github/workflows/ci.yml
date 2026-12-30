@@ -1,5 +1,6 @@
 name: CI
-# Läuft auf dem eigenen Runner der Organisation (Linux in WSL). Nur für private Repos gedacht.
+# Das Repo ist öffentlich: nur GitHub-Runner benutzen. Auf einem eigenen Runner könnten fremde
+# PRs beliebigen Code ausführen.
 on:
   pull_request:
   push:
@@ -13,8 +14,7 @@ concurrency:
 jobs:
   tests:
     name: Spiel testen
-    if: github.event.repository.private
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
