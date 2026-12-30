@@ -114,7 +114,7 @@ func run() -> void:
 	else:
 		check("Host merkt Trennung", await until(func(): return not g.net.active, 8))
 		g._pause(); await wait(0.1); press("Zur Lobby")
-		check("QR-Code steht wieder da", g.hud.qr_card.visible or g.net.active or Net.local_ips().is_empty(), g.hud.lobby_t.text)
+		check("Code steht wieder da", (online() and g.hud.lobby_copy.visible and g.net.code in g.hud.lobby_t.text) or g.hud.qr_card.visible or g.net.active or Net.local_ips().is_empty(), g.hud.lobby_t.text)
 	check("Zweites Verbinden klappt", await until(func(): return g.net.active and g.rival != null and g.state == 1, 14))
 	await wait(1.0)
 	if host: press("Rennen starten")
