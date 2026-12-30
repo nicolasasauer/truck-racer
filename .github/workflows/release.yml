@@ -17,8 +17,8 @@ concurrency:
 jobs:
   release:
     name: ${{ github.event_name == 'pull_request' && 'Probebau' || 'Bauen und veröffentlichen' }}
-    if: github.event.repository.private && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
-    runs-on: [self-hosted, linux]
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

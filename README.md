@@ -28,7 +28,7 @@ Stärken und Dauern stehen gesammelt in `scripts/haptik.gd`. Der Lenkregler rast
 
 ## Tests
 - `tests/ladung.gd` vergleicht jeden LKW voll, halb voll und leer. `tests/balance.gd -- --ladung=0` misst Rundenzeiten mit leerem Anhänger: Der Vorteil muss unter dem Aufschlag von 10 s bleiben (`_cargo_fine` in `game.gd`).
-- `GODOT=/pfad/godot tests/ci.sh` führt alle automatischen Prüfungen ohne Bildschirm aus. Dasselbe Skript läuft bei jedem PR und auf `main` über den eigenen Runner (`.github/workflows/ci.yml`).
+- `GODOT=/pfad/godot tests/ci.sh` führt alle automatischen Prüfungen ohne Bildschirm aus. Dasselbe Skript läuft bei jedem PR und auf `main` über GitHub Actions (`.github/workflows/ci.yml`).
 - `godot --headless -s tests/fahrverhalten.gd`
 - `godot --fixed-fps 60 --resolution 1280x720 -s tests/ablauf.gd`
 - `godot --headless -s tests/messung.gd` (Fahrwerte und Streckenprüfung)
@@ -48,3 +48,6 @@ zuerst klappt. Der QR-Code enthält eine Spielkennung und die WLAN-Adressen.
 - Sitzungstest zu zweit: `GODOT=... tests/sitzung.sh`, mit `--funk` über nachgebildetes Bluetooth.
 
 Schrift: Barlow Condensed (OFL, siehe `fonts/OFL.txt`).
+
+## Lizenz
+Das Spiel steht unter der [GNU GPL v3](LICENSE): Benutzen, ändern und weitergeben ist erlaubt. Wer eine veränderte Fassung veröffentlicht, muss auch deren Quellcode unter der GPL offenlegen. Die Godot Engine hat eine eigene Lizenz (MIT).
