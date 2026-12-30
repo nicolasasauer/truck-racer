@@ -177,6 +177,11 @@ func _ready() -> void:
 	hud.solo.connect(_begin)
 	hud.host.connect(_host)
 	hud.search.connect(_search)
+	hud.host_online.connect(_host_online)
+	hud.join_online.connect(_join_online)
+	net.room_in.connect(func(_c: String) -> void:
+		if state == S.LOBBY:
+			_wait_for_guest("Warte auf den zweiten Spieler …"))
 	hud.join.connect(func(ip: String) -> void:
 		hud.lobby_l.text = "Verbinde mit %s …" % ip
 		net.join(ip))
@@ -202,6 +207,10 @@ func _ready() -> void:
 		if state != S.LOBBY:
 			hud.note(m)
 			hud.show_session(false)
+			return
+		if net.online:
+			hud.room = ""
+			hud.show_online(m)
 			return
 		_search()   # nicht hängen bleiben, sondern gleich weitersuchen
 		hud.lobby_l.text = m + "\nIch suche weiter …")
@@ -454,6 +463,7 @@ func _to_lobby() -> void:
 		_lobby_reconnect()
 
 func _lobby_reconnect() -> void:
+	hud.room = net.code
 	hud.lobby_t.text = "Verbindung weg"
 	hud.lobby_l.text = "Ich verbinde automatisch neu …"
 	hud.show_lobby(false, false, Scanner.possible())
@@ -461,7 +471,7 @@ func _lobby_reconnect() -> void:
 func _lobby_text() -> void:
 	if rival == null:
 		return
-	hud.lobby_t.text = "Verbunden über Bluetooth" if net.over_bt else "Verbunden"
+	hud.lobby_t.text = "Verbunden über Bluetooth" if net.over_bt else ("Online verbunden" if net.online else "Verbunden")
 	var t := "Mitfahrer: %s" % Catalog.TRUCKS[rival_truck].name
 	t += {S.COUNT: ", fährt noch", S.RACE: ", fährt noch", S.DONE: ", im Ziel"}.get(rival_state, ", bereit")
 	t += "\nStrecke: %s\nKollision: %s" % [Catalog.MAPS[map_i if net.is_host() else host_map].name, "an" if bump else "aus"]
@@ -566,7 +576,26 @@ func _host() -> void:
 		_wait_for_guest("Warte auf den zweiten Spieler …")
 		hud.show_session(true)
 
+func _host_online() -> void:
+	if _want_map >= 0:
+		_load_map(_want_map)
+	state = S.LOBBY
+	hud.show_online("Raum wird eröffnet …")
+	net.host_online()
+	hud.show_session(true)
+
+func _join_online(code: String) -> void:
+	state = S.LOBBY
+	hud.show_online("Verbinde …")
+	net.join_online(code)
+
 func _wait_for_guest(msg: String) -> void:
+	hud.room = net.code
+	if net.online:
+		hud.lobby_t.text = "Raum " + net.code
+		hud.lobby_l.text = "Der andere tippt auf „Online fahren“ und gibt diesen Code ein.\n" + msg.replace("den Code neu scannen", "den Code neu eingeben")
+		hud.show_lobby(false, true, false)
+		return
 	hud.lobby_t.text = "Spiel eröffnet"
 	var ips := Net.local_ips()
 	hud.lobby_l.text = "Verbindung über WLAN, Hotspot oder Bluetooth.\n" + msg
@@ -575,6 +604,7 @@ func _wait_for_guest(msg: String) -> void:
 	hud.show_qr(QR.pack(net.bt_id, ips))
 
 func _search() -> void:
+	hud.room = ""
 	state = S.LOBBY
 	hud.lobby_t.text = "Spiel suchen"
 	hud.lobby_l.text = "Suche im WLAN und über Bluetooth …\nSchneller geht es mit dem QR-Code oder der IP vom anderen Gerät."

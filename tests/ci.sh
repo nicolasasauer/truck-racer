@@ -42,7 +42,7 @@ if command -v cargo >/dev/null; then
 	melde server "$OUT/server.txt" $rc
 	if [ $rc -eq 0 ]; then
 		"$CARGO_TARGET_DIR/release/holzlaster-server" 127.0.0.1:47119 >"$OUT/server-lauf.txt" 2>&1 & SRV=$!
-		sleep 0.5; lauf vermittlung tests/vermittlung.gd; kill "$SRV"; wait "$SRV" 2>/dev/null
+		sleep 0.5; lauf vermittlung tests/vermittlung.gd; sitzung sitzung-online --online; kill "$SRV"; wait "$SRV" 2>/dev/null
 	fi
 else
 	echo "--      server übersprungen (kein Rust auf diesem Rechner)"

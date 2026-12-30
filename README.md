@@ -49,5 +49,8 @@ zuerst klappt. Der QR-Code enthält eine Spielkennung und die WLAN-Adressen.
 
 Schrift: Barlow Condensed (OFL, siehe `fonts/OFL.txt`).
 
+## Online fahren
+Zwei Spieler finden sich per Raumcode über den kleinen Vermittlungsserver in [`server/`](server/README.md).
+
 ## Lizenz
-Das Spiel steht unter der [GNU GPL v3](LICENSE): Benutzen, ändern und weitergeben ist erlaubt. Wer eine veränderte Fassung veröffentlicht, muss auch deren Quellcode unter der GPL offenlegen. Die Godot Engine hat eine eigene Lizenz (MIT).
+Das Spiel steht unter der [GNU GPL v3](LICENSE): Benutzen, ändern und weitergeben ist erlaubt. Wer eine veränderte Fassung veröffentlicht, muss auch deren Quellcode unter der GPL offenlegen. Für den Server in `server/` gilt die [GNU AGPL v3](server/LICENSE). Die Godot Engine hat eine eigene Lizenz (MIT).

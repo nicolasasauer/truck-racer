@@ -1,6 +1,7 @@
 class_name Net
 extends Node
-## Verbindung zweier Geräte über WLAN/Hotspot (ENet) oder Bluetooth (BtPeer).
+## Verbindung zweier Geräte über WLAN/Hotspot (ENet), Bluetooth (BtPeer) oder online
+## (ENet über den Vermittlungsserver in server/, gefunden per Raumcode).
 ## Der Gastgeber bietet beides gleichzeitig an, der Gast sucht über beides,
 ## und was zuerst klappt, wird genommen. Danach merkt das Spiel keinen Unterschied.
 
@@ -10,6 +11,7 @@ signal where_in(state: int)
 signal ask_in(stage: int)
 signal failed(msg: String)
 signal hint(msg: String)
+signal room_in(code: String)   # Online-Raum ist offen
 signal state_in(s: PackedFloat32Array)
 signal start_in(stage: int)
 signal brief_in(stage: int)
@@ -21,7 +23,22 @@ const FIND_PORT := 47111
 const HELLO := "HOLZLASTER?%d"      # mit Netzversion
 const REPLY := "HOLZLASTER!%d"
 
+## Adresse des Vermittlungsservers. Steckt in jeder installierten App: Zieht der Server um,
+## nur den DNS-Eintrag ändern, nicht den Namen.
+static var server := "spiel.nicolas-iot.eu"
+static var server_port := PORT
+const TELL := "HLR1 "
+
 var active := false
+var online := false        # Spiel läuft über den Vermittlungsserver
+var code := ""             # Raumcode
+var _key := ""             # weist den Gastgeber gegenüber dem Server aus
+var _ctl: PacketPeerUDP    # Fragen an den Server
+var _srv_ip := ""
+var _dns := -1
+var _tell_at := 0.0
+var _heard := 0.0          # wann zuletzt etwas vom anderen kam
+var _beat_at := 0.0
 var bt: Object = BtLink.new()
 var no_lan := false        # nur für Tests: WLAN stilllegen
 var bt_id := 0             # Kennung des Spiels, steht auch im QR-Code
@@ -54,6 +71,7 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 func _on_peer(id: int) -> void:
+	_heard = _now()
 	active = true
 	_bye_seen = false
 	_retry_until = 0.0
@@ -74,10 +92,12 @@ func _on_lost() -> void:
 		return
 	active = false
 	if _mode == "host":   # Spiel bleibt offen, der andere kann jederzeit zurück
-		if over_bt and not _open_server():
+		_tell_at = 0.0
+		if (over_bt or online) and not _open_server():
 			_drop()
-		_listen()
-		_seek_bt("host")
+		if not online:
+			_listen()
+			_seek_bt("host")
 		lost.emit(_bye_seen)
 		return
 	_drop()
@@ -85,7 +105,8 @@ func _on_lost() -> void:
 		_retry_until = _now() + 40.0
 		_next_try = _now() + 0.5
 		_mode = "retry"
-		_seek_bt("scan")
+		if not online:
+			_seek_bt("scan")
 	lost.emit(_bye_seen)
 
 func _fail(m: String) -> void:
@@ -102,12 +123,14 @@ func _fail(m: String) -> void:
 		_mode = "retry"
 		_next_try = _now() + 1.0
 		return
+	var was := online
 	close()
+	online = was   # damit die Anzeige weiß, wohin sie zurück muss
 	failed.emit(m)
 
 ## Läuft gerade eine Sitzung (auch wenn der andere kurz weg ist)?
 func session() -> bool:
-	return active or _mode in ["host", "retry"] or _retry_until > 0.0
+	return active or _mode in ["host", "retry", "raum"] or _retry_until > 0.0
 
 func hosting() -> bool:
 	return _mode == "host"
@@ -152,10 +175,114 @@ func host() -> void:
 
 func _open_server() -> bool:
 	var p := ENetMultiplayerPeer.new()
-	if p.create_server(PORT, 1) != OK:
+	if p.create_server(0 if online else PORT, 1) != OK:
 		return false
 	_use_peer(p)
 	return true
+
+## Raum auf dem Server anlegen. Der Code kommt über room_in.
+func host_online() -> void:
+	_go_online("raum")
+
+func join_online(c: String) -> void:
+	c = clean_code(c)
+	if c.length() != 5:
+		online = true
+		_fail("Der Code hat 5 Zeichen.")
+		return
+	_go_online("frage")
+	code = c
+
+## Klein geschrieben, mit Leerzeichen oder verwechselbar getippt: trotzdem verstehen
+static func clean_code(c: String) -> String:
+	var out := ""
+	for x in c.to_upper():
+		if x in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789":
+			out += x
+	return out
+
+func _go_online(what: String) -> void:
+	close()
+	online = true
+	_mode = what
+	_until = _now() + 8.0
+	_tell_at = 0.0
+	_ctl = PacketPeerUDP.new()
+	_srv_ip = server if server.is_valid_ip_address() else ""
+	if _srv_ip == "":
+		_dns = IP.resolve_hostname_queue_item(server, IP.TYPE_IPV4)
+
+static func _wrap(t: String) -> PackedByteArray:
+	return (TELL + t).rpad(64).to_ascii_buffer()
+
+func _poll_online(now: float) -> void:
+	# ENet merkt einen Abriss bei langer Laufzeit erst nach bis zu 20 s, deshalb selbst mitzählen
+	if active and _leave_at == 0.0:
+		if now > _beat_at:
+			_beat_at = now + 1.0
+			_beat.rpc()
+		if now - _heard > 7.0:
+			_on_lost()
+			return
+	if _dns >= 0 and IP.get_resolve_item_status(_dns) != IP.RESOLVER_STATUS_WAITING:
+		_srv_ip = IP.get_resolve_item_address(_dns)
+		IP.erase_resolve_item(_dns)
+		_dns = -1
+	if _mode in ["raum", "frage"]:
+		if now > _until:
+			_fail("Der Online-Server antwortet nicht. Hast du Internet?")
+			return
+		if _srv_ip == "":
+			return
+		if now > _tell_at:
+			_tell_at = now + 1.5
+			_ctl.set_dest_address(_srv_ip, server_port)
+			_ctl.put_packet(_wrap("NEU %d" % BuildInfo.NET if _mode == "raum" else "FRAGE %s %d" % [code, BuildInfo.NET]))
+		while _ctl and _ctl.get_available_packet_count() > 0:
+			_answer(_ctl.get_packet().get_string_from_ascii().trim_prefix(TELL).split(" "))
+		return
+	# Regelmäßig melden: hält den Raum offen und überlebt einen Wechsel der eigenen Adresse
+	var e := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if e and e.host and now > _tell_at:
+		if _mode == "host":
+			_tell_at = now + 2.0
+			e.host.socket_send(_srv_ip, server_port, _wrap("GASTGEBER %s %s" % [code, _key]))
+		elif _mode == "join" and not active:
+			_tell_at = now + 0.7
+			e.host.socket_send(_srv_ip, server_port, _wrap("GAST " + code))
+
+func _answer(w: PackedStringArray) -> void:
+	if _mode == "raum" and w.size() == 3 and w[0] == "RAUM":
+		code = w[1]
+		_key = w[2]
+		if not _open_server():
+			_fail("Spiel konnte nicht eröffnet werden.")
+			return
+		_mode = "host"
+		_tell_at = 0.0
+		room_in.emit(code)
+	elif _mode == "frage":
+		match w[0]:
+			"OFFEN": _enter_room()
+			"VOLL":
+				# Kann auch der eigene alte Platz sein, der nach 5 s frei wird
+				if _now() > _until - 2.0:
+					_fail("Der Raum ist schon voll.")
+			"VERSION": _fail("Ihr habt verschiedene Spielversionen. Beide brauchen dieselbe.")
+			"FEHLT": _fail("Diesen Raum gibt es nicht. Stimmt der Code?")
+
+func _enter_room() -> void:
+	_drop()
+	var p := ENetMultiplayerPeer.new()
+	if p.create_client(_srv_ip, server_port) != OK:
+		_fail("Verbindung fehlgeschlagen.")
+		return
+	# Muss vor dem ersten Verbindungspaket beim Server sein
+	p.host.socket_send(_srv_ip, server_port, _wrap("GAST " + code))
+	_tell_at = _now() + 0.7
+	_use_peer(p)
+	_mode = "join"
+	_until = _now() + 8.0
 
 ## Bluetooth im Hintergrund mitlaufen lassen. Fehlt die Erlaubnis oder ist es aus,
 ## wird einmal gefragt und dann gewartet, WLAN läuft derweil weiter.
@@ -245,6 +372,14 @@ func leave() -> void:
 	_leave_at = _now() + 0.35   # erst schließen, wenn die Nachricht angekommen ist
 
 func close() -> void:
+	online = false
+	code = ""
+	if _dns >= 0:
+		IP.erase_resolve_item(_dns)
+		_dns = -1
+	if _ctl:
+		_ctl.close()
+		_ctl = null
 	_others.clear()
 	_retry_until = 0.0
 	_bt_want = ""
@@ -252,6 +387,12 @@ func close() -> void:
 	bt.stop()
 
 func _drop() -> void:
+	var e := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if online and e and e.host and _srv_ip != "":   # Platz im Raum sofort freigeben
+		for p in e.host.get_peers():
+			p.peer_disconnect_now(0)
+		for i in 3:   # UDP: einzelne Pakete dürfen verloren gehen
+			e.host.socket_send(_srv_ip, server_port, _wrap("WEG"))
 	_leave_at = 0.0
 	active = false
 	_mode = ""
@@ -272,11 +413,15 @@ func _process(_dt: float) -> void:
 		if now > _leave_at:
 			_drop()
 		return
+	if online:
+		_poll_online(now)
 	_poll_bt(now)
 	if _mode == "retry":
 		if now > _retry_until:
 			_retry_until = 0.0
 			_fail("Die Verbindung ließ sich nicht wiederherstellen.")
+		elif now > _next_try and online:
+			_enter_room()
 		elif now > _next_try and last_ip != "":
 			join(last_ip)
 		return
@@ -284,7 +429,7 @@ func _process(_dt: float) -> void:
 		join_any(_others)
 		return
 	if _mode == "join" and not active and now > _until:
-		_fail("Kein Spiel unter dieser Adresse gefunden.")
+		_fail("Der Gastgeber antwortet nicht." if online else "Kein Spiel unter dieser Adresse gefunden.")
 	if _mode == "bt" and now > _until:
 		_fail("Kein Spiel gefunden. Liegen die Handys nah beieinander und ist Bluetooth an?")
 	if _udp == null:
@@ -383,6 +528,7 @@ func send_finish(t: float, cargo: float, drift: float) -> void:
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func _state(s: PackedFloat32Array) -> void:
+	_heard = _now()
 	if active:
 		state_in.emit(s)
 
@@ -420,4 +566,13 @@ func _ask(stage: int) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _bye() -> void:
+	# Online kann das Trennen selbst verloren gehen, dann nicht auf den Zeitablauf warten
+	if online:
+		get_tree().create_timer(1.0).timeout.connect(func() -> void:
+			if active and _bye_seen:
+				_on_lost())
 	_bye_seen = true
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _beat() -> void:
+	_heard = _now()

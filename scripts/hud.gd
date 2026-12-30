@@ -18,6 +18,8 @@ signal pick_truck(i: int)
 signal pick_paint(i: int)
 signal pick_map(i: int)
 signal host
+signal host_online
+signal join_online(code: String)
 signal search
 signal join(ip: String)
 signal cancel
@@ -78,6 +80,8 @@ var lobby_scan: Button
 var lobby_bt: Label
 var lobby_bump: Button
 var lobby_back: Button
+var lobby_copy: Button
+var room := ""            # Raumcode, solange online
 var map_card: Control
 var linked := false      # in der Lobby mit jemandem verbunden
 var bump_b: Button
@@ -96,6 +100,8 @@ var lobby_t: Label
 var lobby_l: Label
 var ip_box: HBoxContainer
 var ip_edit: LineEdit
+var code_edit: LineEdit
+var online_l: Label
 var lobby_start: Button
 var res_t: Label
 var res_l: Label
@@ -298,12 +304,29 @@ func _build_panels() -> void:
 
 	v = _panel("duo", true)
 	_label(v, "Zu zweit", 56)
-	var info := _label(v, "Per WLAN, Hotspot oder Bluetooth. Handy und PC gemischt geht nur über WLAN. Wer eröffnet, bestimmt Strecke und Kollision.", 27, CREAM, false)
+	var info := _label(v, "Nebeneinander per WLAN, Hotspot oder Bluetooth, sonst online über das Internet. Wer eröffnet, bestimmt Strecke und Kollision.", 27, CREAM, false)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(v, "Spiel eröffnen", func() -> void: host.emit(), true)
 	_button(v, "Spiel beitreten", func() -> void: search.emit())
+	_button(v, "Online fahren", func() -> void: show_online("Eröffne einen Raum und schick den Code weiter. Oder gib den Code ein, den du bekommen hast."))
 	bump_b = _button(v, "Kollision: an", func() -> void: bump.emit(not bump_on))
 	_button(v, "Zurück", func() -> void: cancel.emit())
+
+	v = _panel("online", true)
+	_label(v, "Online fahren", 56)
+	online_l = _label(v, "", 27, CREAM, false)
+	online_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_button(v, "Raum eröffnen", func() -> void: host_online.emit(), true)
+	var cb := HBoxContainer.new()
+	v.add_child(cb)
+	code_edit = LineEdit.new()
+	code_edit.placeholder_text = "Code"
+	code_edit.max_length = 8
+	code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	code_edit.text_submitted.connect(func(t: String) -> void: join_online.emit(t))
+	cb.add_child(code_edit)
+	_button(cb, "Beitreten", func() -> void: join_online.emit(code_edit.text))
+	_button(v, "Zurück", func() -> void: duo.emit())
 
 	v = _panel("lobby", true)
 	lobby_t = _label(v, "", 48)
@@ -322,6 +345,9 @@ func _build_panels() -> void:
 	ip_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL
 	ip_box.add_child(ip_edit)
 	_button(ip_box, "Verbinden", func() -> void: join.emit(ip_edit.text.strip_edges().replace(",", ".")))
+	lobby_copy = _button(v, "Code kopieren", func() -> void:
+		DisplayServer.clipboard_set(room)
+		lobby_copy.text = "Kopiert")
 	lobby_back = _button(v, "Zurück", func() -> void: cancel.emit())
 
 	v = _panel("pause")
@@ -481,6 +507,10 @@ func show_session(on: bool) -> void:
 		panels[id].find_child("Lobby", true, false).visible = on
 		panels[id].find_child("Raus", true, false).text = "Verbindung trennen" if on else "Zum Menü"
 
+func show_online(msg: String) -> void:
+	online_l.text = msg
+	show_panel("online")
+
 ## Lobby je nach Lage: wartend/suchend (linked = false) oder verbunden
 func show_lobby(is_linked: bool, is_host: bool, can_scan: bool) -> void:
 	linked = is_linked
@@ -488,7 +518,10 @@ func show_lobby(is_linked: bool, is_host: bool, can_scan: bool) -> void:
 	lobby_camp.visible = linked and is_host
 	lobby_bump.visible = linked and is_host
 	lobby_scan.visible = not linked and can_scan
-	ip_box.visible = not linked and not is_host
+	ip_box.visible = not linked and not is_host and room == ""
+	lobby_scan.visible = lobby_scan.visible and room == ""
+	lobby_copy.visible = not linked and is_host and room != ""
+	lobby_copy.text = "Code kopieren"
 	lobby_back.text = "Verbindung trennen" if linked else "Zurück"
 	map_card.visible = not linked or is_host
 	show_panel("lobby")
@@ -639,7 +672,7 @@ func show_panel(id: String) -> void:
 	if id == "menu":
 		map_card.show()
 	side.visible = id == "menu" or (id == "lobby" and linked)
-	version_l.visible = id in ["menu", "duo", "lobby"]
+	version_l.visible = id in ["menu", "duo", "online", "lobby"]
 	if id != "lobby":
 		qr_card.hide()
 	race.visible = id in ["", "pause", "result"]

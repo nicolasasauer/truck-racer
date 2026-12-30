@@ -4,11 +4,12 @@
 //! Beide verbinden sich von sich aus hierher, deshalb braucht niemand eine Portfreigabe.
 //!
 //! Steuerpakete sind Text und beginnen mit "HLR1 ":
-//!   NEU                      -> RAUM <code> <schlüssel>     (Raum anlegen)
-//!   FRAGE <code>             -> OFFEN | VOLL | FEHLT
+//!   NEU <version>            -> RAUM <code> <schlüssel>     (Raum anlegen)
+//!   FRAGE <code> <version>   -> OFFEN | VOLL | FEHLT | VERSION
 //!   GASTGEBER <code> <schl.>    diese Adresse ist der Gastgeber (keine Antwort)
 //!   GAST <code>                 diese Adresse ist der Gast (keine Antwort)
-//! GASTGEBER und GAST kommen vom Spiel-Socket selbst, danach wird von dort alles weitergeleitet.
+//!   WEG                         abmelden: Gast macht Platz, Gastgeber schließt den Raum
+//! GASTGEBER, GAST und WEG kommen vom Spiel-Socket selbst, danach wird von dort alles weitergeleitet.
 //! Anfragen mit Antwort müssen mindestens so lang sein wie die Antwort, sonst ließe sich der
 //! Server als Verstärker für Angriffe mit gefälschtem Absender missbrauchen.
 
@@ -28,6 +29,7 @@ const GAST_WEG: Duration = Duration::from_secs(5); // danach darf ein neuer Gast
 
 struct Raum {
     schluessel: String,
+    version: String, // nur gleiche Netzversionen passen zusammen
     gastgeber: Option<SocketAddr>,
     gast: Option<SocketAddr>,
     gastgeber_da: Instant,
@@ -104,6 +106,19 @@ impl Server {
             }
             return None;
         }
+        if w[..] == ["WEG"] {
+            let (code, _) = self.wo.remove(&von)?;
+            let r = self.raeume.get_mut(&code)?;
+            if r.gastgeber == Some(von) {
+                if let Some(g) = r.gast {
+                    self.wo.remove(&g);
+                }
+                self.raeume.remove(&code);
+            } else if r.gast == Some(von) {
+                r.gast = None;
+            }
+            return None;
+        }
         let z = self.fragen.entry(von.ip()).or_insert(Zaehler { seit: jetzt, n: 0 });
         if !z.frei(jetzt, Duration::from_secs(60), FRAGEN_JE_MINUTE) {
             return None;
@@ -113,11 +128,12 @@ impl Server {
                 let code = (0..20).map(|_| zufall(5)).find(|c| !self.raeume.contains_key(c))?;
                 let schluessel = zufall(20);
                 let antwort = format!("RAUM {code} {schluessel}");
-                self.raeume.insert(code, Raum { schluessel, gastgeber: None, gast: None, gastgeber_da: jetzt, gast_da: jetzt });
+                self.raeume.insert(code, Raum { schluessel, version: w.get(1).unwrap_or(&"").chars().take(12).collect(), gastgeber: None, gast: None, gastgeber_da: jetzt, gast_da: jetzt });
                 Some(antwort)
             }
             ["FRAGE", code, ..] => Some(match self.raeume.get(code) {
                 Some(r) if r.gastgeber.is_none() => "FEHLT".into(),
+                Some(r) if w.get(2).unwrap_or(&"") != &r.version => "VERSION".into(),
                 Some(r) if r.gast.is_some() && jetzt.duration_since(r.gast_da) < GAST_WEG => "VOLL".into(),
                 Some(_) => "OFFEN".into(),
                 None => "FEHLT".into(),
@@ -195,6 +211,7 @@ mod tests {
         assert_eq!(s.paket(a(2), b"her", z), Some((a(1), b"her".to_vec())));
         assert!(s.paket(a(3), b"fremd", z).is_none());
         assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c}"), z).unwrap(), "VOLL");
+        assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c} 99"), z).unwrap(), "VERSION");
         frage(&mut s, a(3), &format!("GAST {c}"), z);
         assert_eq!(s.paket(a(1), b"hin", z).unwrap().0, a(2), "voller Raum bleibt beim ersten Gast");
     }
@@ -213,6 +230,20 @@ mod tests {
         assert_eq!(s.paket(a(4), b"x", spaeter).unwrap().0, a(5));
         s.aufraeumen(spaeter + STILL);
         assert!(s.raeume.is_empty() && s.wo.is_empty() && s.fragen.is_empty());
+    }
+
+    #[test]
+    fn abmelden() {
+        let (mut s, z) = (Server::default(), Instant::now());
+        let (c, _) = raum(&mut s, z);
+        frage(&mut s, a(2), &format!("GAST {c}"), z);
+        frage(&mut s, a(3), "WEG", z);
+        assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c}"), z).unwrap(), "VOLL", "Fremde können niemanden abmelden");
+        frage(&mut s, a(2), "WEG", z);
+        assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c}"), z).unwrap(), "OFFEN");
+        frage(&mut s, a(1), "WEG", z);
+        assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c}"), z).unwrap(), "FEHLT");
+        assert!(s.wo.is_empty());
     }
 
     #[test]
