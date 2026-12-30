@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths: [scripts/build_info.gd]
   pull_request:
-    paths: ['.github/workflows/release.yml', 'tools/**', 'android_bt/**', 'export_presets.cfg']
+    paths: ['.github/workflows/release.yml', 'tools/**', 'server/**', 'android_bt/**', 'export_presets.cfg']
   workflow_dispatch:
 permissions:
   contents: write
@@ -71,6 +71,14 @@ jobs:
         run: |
           export LIB="$HOME/.cache/holzlaster-ci/lib"
           tools/build.sh "$RUNNER_TEMP/release"; ls -la "$RUNNER_TEMP/release"
+      - name: Server bauen
+        if: steps.v.outputs.bauen
+        # Statisch gelinkt, läuft damit auf jedem Linux mit x86_64
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cd server; cargo build --release --target x86_64-unknown-linux-gnu
+          cp target/x86_64-unknown-linux-gnu/release/holzlaster-server "$RUNNER_TEMP/release/"
       - name: Release anlegen
         if: steps.v.outputs.bauen && github.event_name != 'pull_request'
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
@@ -83,6 +91,7 @@ jobs:
           files: |
             ${{ runner.temp }}/release/Holzlaster-Rallye.apk
             ${{ runner.temp }}/release/Holzlaster-Rallye-Windows.zip
+            ${{ runner.temp }}/release/holzlaster-server
       - name: Schlüssel entfernen
         if: always()
         run: rm -f "${RUNNER_TEMP:?}/holzlaster.keystore"
