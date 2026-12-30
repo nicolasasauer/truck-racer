@@ -28,6 +28,8 @@ func press(t: String) -> void:
 func finish(d: float) -> void:
 	var s: float = g.track.length - d
 	g.me.sim.place(g.track.point_at(s), g.track.dir_at(s).angle()); g.last_s = fposmod(s, g.track.length); g.progress = s
+func online() -> bool: return "--online" in OS.get_cmdline_user_args()
+func code_file() -> String: return OS.get_environment("SITZUNG_CODE")
 func racing() -> bool: return g.state == 3
 func _initialize() -> void:
 	role = OS.get_cmdline_user_args()[0].get_slice("=", 1)
@@ -36,6 +38,8 @@ func _initialize() -> void:
 	if "--funk" in OS.get_cmdline_user_args():   # kein WLAN, nur nachgebildetes Bluetooth
 		g.net.bt = load("res://tests/funk.gd").new()
 		g.net.no_lan = true
+	if online():   # über den Vermittlungsserver, den tests/sitzung.sh startet
+		Net.server = "localhost"; Net.server_port = 47119
 	run.call_deferred()
 func run() -> void:
 	var host := role == "host"
@@ -43,7 +47,18 @@ func run() -> void:
 	g.map_i = 0; g.truck_i = 0; g.paint_i = 0 if host else 1; g._load_map(0); g._show_choice()
 	await wait(0.3)
 	if g.net.no_lan and host: g.net.bt_id = 7
-	if host: g._host()
+	if online():
+		g.hud.duo.emit(); press("Online fahren")
+		if host:
+			press("Raum eröffnen")
+			check("Raumcode", await until(func(): return g.net.code != "" and btn("Code kopieren") != null, 6), g.hud.lobby_t.text)
+			var f := FileAccess.open(code_file(), FileAccess.WRITE); f.store_string(g.net.code); f.close()
+		else:
+			g._join_online("AAAAA")
+			check("Falscher Code wird erklärt", await until(func(): return "gibt es nicht" in g.hud.online_l.text, 6), g.hud.online_l.text)
+			await until(func(): return FileAccess.get_file_as_string(code_file()).length() == 5, 8)
+			g.hud.code_edit.text = " " + FileAccess.get_file_as_string(code_file()).to_lower(); press("Beitreten")
+	elif host: g._host()
 	else: g._search()
 	check("Verbunden", await until(func(): return g.net.active and g.rival != null, 16))
 	# 1. drei Runden hintereinander, mal startet der eine, mal der andere
@@ -93,7 +108,8 @@ func run() -> void:
 		g._pause(); await wait(0.1); press("Verbindung trennen")
 		check("Gast im Menü", g.state == 0 and not g.net.session())
 		await wait(3.0); g._search()
-		if g.net.no_lan: g.net.join_code(7, PackedStringArray())
+		if online(): g._join_online(FileAccess.get_file_as_string(code_file()))
+		elif g.net.no_lan: g.net.join_code(7, PackedStringArray())
 		else: g.net.join_any(PackedStringArray(["127.0.0.1"]))
 	else:
 		check("Host merkt Trennung", await until(func(): return not g.net.active, 8))
