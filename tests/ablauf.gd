@@ -235,6 +235,26 @@ func run() -> void:
 	key.call(KEY_W, false); await wait(0.1)
 	key.call(KEY_ESCAPE, true); key.call(KEY_ESCAPE, false); await wait(0.1)
 	check("Esc pausiert", g.paused)
+	# Controller: Start setzt fort, Stick und Trigger wirken stufenlos
+	var joy := func(b: int) -> void:
+		for down: bool in [true, false]:
+			var e := InputEventJoypadButton.new(); e.button_index = b; e.pressed = down
+			Input.parse_input_event(e)
+	var axis := func(a: int, v: float) -> void:
+		var e := InputEventJoypadMotion.new(); e.axis = a; e.axis_value = v
+		Input.parse_input_event(e)
+	joy.call(JOY_BUTTON_START); await wait(0.1)
+	check("Controller: Start setzt fort", not g.paused)
+	axis.call(JOY_AXIS_LEFT_X, 0.5); axis.call(JOY_AXIS_TRIGGER_RIGHT, 0.6); await wait(0.1)
+	check("Controller: Stick und Gas stufenlos", sm.steer_want > 0.3 and sm.steer_want < 0.6 and g.me.throttle_vis > 0.4 and g.me.throttle_vis < 0.7, "%.2f / %.2f" % [sm.steer_want, g.me.throttle_vis])
+	axis.call(JOY_AXIS_LEFT_X, 0.0); axis.call(JOY_AXIS_TRIGGER_RIGHT, 0.0); axis.call(JOY_AXIS_TRIGGER_LEFT, 1.0); await wait(0.1)
+	check("Controller: Bremse", sm.braking and sm.steer_want == 0.0)
+	axis.call(JOY_AXIS_TRIGGER_LEFT, 0.0)
+	var gear: int = sm.gear
+	joy.call(JOY_BUTTON_RIGHT_SHOULDER); await wait(0.1)
+	check("Controller: RB schaltet hoch", sm.gear == gear + 1, "Gang %d" % sm.gear)
+	joy.call(JOY_BUTTON_START); await wait(0.1)
+	check("Controller: Start pausiert", g.paused)
 	await tap(find_btn(h.root, "Zum Menü")); await tap(find_btn(h.root, "Handschaltung"))
 	# Kampagne
 	g.stars.fill(0)
