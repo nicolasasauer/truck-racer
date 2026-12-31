@@ -69,6 +69,7 @@ var _shake := 0.0
 var haptik := Haptik.new()
 
 func _ready() -> void:
+	_setup_pad()
 	for a in OS.get_cmdline_user_args():
 		_args[a.get_slice("=", 0)] = a.get_slice("=", 1)
 	_environment()
@@ -530,6 +531,43 @@ func _shift(d: int) -> void:
 	if manual and state == S.RACE and not paused:
 		me.sim.shift(d)
 
+## Controller: Stick und Trigger stufenlos, gilt für jedes verbundene Gerät.
+func _setup_pad() -> void:
+	var axes := {"pad_left": [JOY_AXIS_LEFT_X, -1.0], "pad_right": [JOY_AXIS_LEFT_X, 1.0],
+		"pad_gas": [JOY_AXIS_TRIGGER_RIGHT, 1.0], "pad_brake": [JOY_AXIS_TRIGGER_LEFT, 1.0]}
+	var buttons := {"pad_left": JOY_BUTTON_DPAD_LEFT, "pad_right": JOY_BUTTON_DPAD_RIGHT,
+		"pad_gas": JOY_BUTTON_A, "pad_brake": JOY_BUTTON_B, "pad_drift": JOY_BUTTON_X}
+	for a: String in buttons:
+		if InputMap.has_action(a):
+			continue
+		InputMap.add_action(a, 0.12)
+		var b := InputEventJoypadButton.new()
+		b.device = -1
+		b.button_index = buttons[a]
+		InputMap.action_add_event(a, b)
+		if axes.has(a):
+			var m := InputEventJoypadMotion.new()
+			m.device = -1
+			m.axis = axes[a][0]
+			m.axis_value = axes[a][1]
+			InputMap.action_add_event(a, m)
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventJoypadButton and e.pressed:
+		match e.button_index:
+			JOY_BUTTON_RIGHT_SHOULDER: _shift(1)
+			JOY_BUTTON_LEFT_SHOULDER: _shift(-1)
+			JOY_BUTTON_Y: _reset_truck()
+			JOY_BUTTON_START:
+				if state in [S.COUNT, S.RACE]:   # im Menü hieße Zurück: App beenden
+					_toggle_pause()
+
+func _toggle_pause() -> void:
+	if paused:
+		hud.resume.emit()
+	else:
+		_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+
 func _unhandled_key_input(e: InputEvent) -> void:
 	if not e.pressed or e.echo:
 		return
@@ -540,11 +578,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		KEY_F11:
 			var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
-		KEY_ESCAPE:
-			if paused:
-				hud.resume.emit()
-			else:
-				_notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+		KEY_ESCAPE: _toggle_pause()
 
 func _menu() -> void:
 	scanner.stop()
@@ -808,10 +842,13 @@ func _physics_process(dt: float) -> void:
 				brk = b.y
 				st = b.z
 			elif not paused:
-				me.sim.drift = hud.drift or Input.is_key_pressed(KEY_SPACE)
-				thr = 1.0 if me.sim.drift or hud.gas or Input.is_key_pressed(KEY_UP) or Input.is_physical_key_pressed(KEY_W) else 0.0
-				brk = 1.0 if hud.brake or Input.is_key_pressed(KEY_DOWN) or Input.is_physical_key_pressed(KEY_S) else 0.0
+				me.sim.drift = hud.drift or Input.is_key_pressed(KEY_SPACE) or Input.is_action_pressed("pad_drift")
+				thr = 1.0 if me.sim.drift or hud.gas or Input.is_key_pressed(KEY_UP) or Input.is_physical_key_pressed(KEY_W) else Input.get_action_strength("pad_gas")
+				brk = 1.0 if hud.brake or Input.is_key_pressed(KEY_DOWN) or Input.is_physical_key_pressed(KEY_S) else Input.get_action_strength("pad_brake")
 				st = hud.steer
+				var stick := Input.get_axis("pad_left", "pad_right")
+				if absf(stick) > absf(st):
+					st = stick
 				if Input.is_key_pressed(KEY_LEFT) or Input.is_physical_key_pressed(KEY_A):
 					st = -1.0
 				if Input.is_key_pressed(KEY_RIGHT) or Input.is_physical_key_pressed(KEY_D):
