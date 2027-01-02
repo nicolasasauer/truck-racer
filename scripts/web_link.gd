@@ -66,7 +66,8 @@ func poll() -> void:
 	_ws.poll()
 	var open_now := _ws.get_ready_state() == WebSocketPeer.STATE_OPEN
 	if open_now and _hello != "":
-		_ws.set_no_delay(true)
+		if not OS.has_feature("web"):   # Browser machen das von selbst
+			_ws.set_no_delay(true)
 		_ws.send_text(_hello)
 		_hello = ""
 		_said = Time.get_ticks_msec()

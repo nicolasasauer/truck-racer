@@ -8,7 +8,7 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android, Windows
 - Controller (USB/Bluetooth): linker Stick oder Steuerkreuz = lenken, RT/A = Gas, LT/B = Bremse, X = Drift, LB/RB = schalten, Y = auf die Strecke, Start = Pause. Menüs per Touch oder Maus.
 - **Neues Release:** `tools/version.sh 0.9.0` ausführen (mit `--netz`, wenn sich der Mehrspieler-Teil ändert) und per PR auf `main` bringen. Nach dem Merge prüft, baut und signiert die CI und legt unter „Releases“ APK, Windows- und Webversion ab (`.github/workflows/release.yml`). Dafür muss einmalig das Secret `KEYSTORE_BASE64` hinterlegt sein.
 - Von Hand bauen: `GODOT=... KEYSTORE=... ANDROID_HOME=... JAVA_HOME=... tools/build.sh zielordner`
-- **Webversion:** `GODOT=... VORLAGEN=... tools/web.sh zielordner` baut `Holzlaster-Rallye-Web.zip`, ohne Android-SDK und Schlüssel. Die Seite dazu (`/spielen`) liegt im Repo der Webseite, dort übernimmt `spiel-holen.sh` das neueste Release. Im Browser geht vorerst nur solo, weil es dort kein UDP gibt.
+- **Webversion:** `GODOT=... VORLAGEN=... tools/web.sh zielordner` baut `Holzlaster-Rallye-Web.zip`, ohne Android-SDK und Schlüssel. Die Seite dazu (`/spielen`) liegt im Repo der Webseite, dort übernimmt `spiel-holen.sh` das neueste Release.
 - Immer denselben Keystore verwenden, sonst nimmt Android das Update nicht an. Der Keystore gehört nicht ins Git-Repo.
 
 ## Aufbau
@@ -21,6 +21,7 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android, Windows
 | `scripts/campaign.gd` | Kampagne: Texte, Etappen, Sterne (Grenzen in `ghosts/ziele.json`) |
 | `scripts/cargo.gd` | herausfliegende Ladung |
 | `scripts/net.gd` | Verbindung über WLAN/Hotspot, automatische Suche |
+| `scripts/web_link.gd` | WebSocket zum Server, sobald ein Browser mitfährt |
 | `scripts/qr.gd`, `scanner.gd` | QR-Code erzeugen und mit der Kamera lesen |
 | `scripts/hud.gd` | Menüs und Touch-Steuerung |
 | `scripts/game.gd` | Spielablauf, Kamera, Autopilot |
@@ -52,7 +53,11 @@ zuerst klappt. Der QR-Code enthält eine Spielkennung und die WLAN-Adressen.
 Schrift: Barlow Condensed (OFL, siehe `fonts/OFL.txt`).
 
 ## Online fahren
-Zwei Spieler finden sich per Raumcode über den kleinen Vermittlungsserver in [`server/`](server/README.md).
+Zwei Spieler finden sich per Raumcode über den kleinen Vermittlungsserver in [`server/`](server/README.md). Android, Windows und Browser können zusammen fahren:
+
+- **App gegen App:** ENet über UDP.
+- **Ein Browser dabei:** WebSocket (`scripts/web_link.gd`), weil Browser kein UDP dürfen. Ein Gastgeber in der App wartet auf beiden Wegen und nimmt, wer zuerst kommt.
+- Sitzungstest: `GODOT=... tests/sitzung.sh --online --browser=gast` (oder `host`, `beide`), vorher `holzlaster-server 127.0.0.1:47119 127.0.0.1:47118` starten.
 
 ## Lizenz
 Das Spiel steht unter der [GNU GPL v3](LICENSE): Benutzen, ändern und weitergeben ist erlaubt. Wer eine veränderte Fassung veröffentlicht, muss auch deren Quellcode unter der GPL offenlegen. Für den Server in `server/` gilt die [GNU AGPL v3](server/LICENSE). Die Godot Engine hat eine eigene Lizenz (MIT).
