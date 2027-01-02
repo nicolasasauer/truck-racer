@@ -369,6 +369,19 @@ func _circle(first: bool, off: float, rad: float) -> void:
 
 const WIDE := 1.25   # halbe Breite
 
+## Lage und Bewegung übernehmen, für einen Stoß, den beide LKWs hier auf dem Gerät spüren
+func copy_body(o: TruckSim) -> void:
+	p1 = o.p1
+	a1 = o.a1
+	v1 = o.v1
+	w1 = o.w1
+	p2 = o.p2
+	a2 = o.a2
+	v2 = o.v2
+	w2 = o.w2
+	m2 = o.m2
+	i2 = o.i2
+
 ## Zugmaschine und Auflieger als Strecken mit Rundung: [Ende A, Ende B]
 func _bars() -> Array:
 	var f1 := Vector2.from_angle(a1)

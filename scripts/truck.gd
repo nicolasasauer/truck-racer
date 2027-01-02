@@ -17,20 +17,26 @@ var load_left := 14:   # weniger Ladung macht den Auflieger leichter
 		load_left = v
 		sim.set_cargo(float(v) / load_max)
 var cargo: Cargo       # Ablage für herausfliegende Teile
-var _logs_n: Array[Node3D] = []
+var _logs_n: Array[ArrayMesh] = []
 var _tanks: Array[Dictionary] = []   # Tankkammern: {z, full, wreck, ok}
 var _shaken := 0.0                    # Pause, damit ein Unfall nur einmal zählt
 var quiet := false     # im Menü kein Motorlärm
 var sim := TruckSim.new()
 var track: Track
 var remote := false
+## Der Browser baut Shader erst beim ersten Zeichnen und steht so lange still. Deshalb wird der
+## LKW im Countdown ein paar Bilder lang kaum sichtbar durchscheinend gezeichnet.
+var warm := 0
+static var _glass: StandardMaterial3D   # hält diesen Shader danach fest
 var ghost := false       # immer durchscheinend (eigene frühere Fahrt)
 var tractor := Node3D.new()
 var trailer := Node3D.new()
 var _body1 := Node3D.new()
 var _body2 := Node3D.new()
-var _front: Array[Node3D] = []
-var _wheels: Array[Node3D] = []
+var _wheels: Array = []          # je Fahrzeugteil [MultiMesh, Räder]
+static var _wheel_mesh: ArrayMesh
+var _load_m: MeshInstance3D      # die Ladung als ein Netz
+var _load_dirty := false
 var _mat: StandardMaterial3D
 var _lamp: StandardMaterial3D
 var _dust: Array[CPUParticles3D] = []
@@ -72,7 +78,6 @@ func set_model(k: int, paint: Color) -> void:
 	trailer = Node3D.new()
 	_body1 = Node3D.new()
 	_body2 = Node3D.new()
-	_front.clear()
 	_wheels.clear()
 	_dust.clear()
 	_build(paint)
@@ -119,16 +124,49 @@ func _mesh(parent: Node3D, m: Mesh, mat: Material) -> MeshInstance3D:
 	parent.add_child(mi)
 	return mi
 
-func _wheel(parent: Node3D, pos: Vector3, w: float, mat: Material, front := false) -> void:
-	var lp := LowPoly.new()
-	lp.cyl(Vector3(-w / 2, 0, 0), Vector3(w / 2, 0, 0), 0.54, 0.54, 12, Color("26282a"))
-	lp.cyl(Vector3(-w / 2 - 0.03, 0, 0), Vector3(w / 2 + 0.03, 0, 0), 0.3, 0.3, 6, Color("d8d2c4"))
-	var piv := Node3D.new()
-	piv.position = pos
-	parent.add_child(piv)
-	_wheels.append(_mesh(piv, lp.done(), mat))
-	if front:
-		_front.append(piv)
+## Alle Räder eines Fahrzeugteils in einem Zug zeichnen: Im Browser kostet jeder Zeichenaufruf,
+## die Schatten zählen noch einmal extra.
+func _wheels_on(parent: Node3D, list: Array, mat: Material) -> void:
+	if _wheel_mesh == null:
+		var lp := LowPoly.new()
+		lp.cyl(Vector3(-0.25, 0, 0), Vector3(0.25, 0, 0), 0.54, 0.54, 12, Color("26282a"))
+		lp.cyl(Vector3(-0.28, 0, 0), Vector3(0.28, 0, 0), 0.3, 0.3, 6, Color("d8d2c4"))
+		_wheel_mesh = lp.done()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _wheel_mesh
+	mm.instance_count = list.size()
+	mm.custom_aabb = AABB(Vector3(-2, -0.5, -8), Vector3(4, 2.5, 16))
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = mat
+	parent.add_child(mi)
+	_wheels.append([mm, list])
+
+func _turn_wheels() -> void:
+	var roll := Basis(Vector3.RIGHT, _spin)
+	var lead := Basis(Vector3.UP, -sim.steer) * roll
+	for w: Array in _wheels:
+		var i := 0
+		for d: Array in w[1]:   # [Ort, Breite, gelenkt]
+			w[0].set_instance_transform(i, Transform3D((lead if d[2] else roll) * Basis.from_scale(Vector3(d[1] * 2.0, 1, 1)), d[0]))
+			i += 1
+
+## Was noch geladen ist, als ein einziges Netz
+func _pack() -> void:
+	_load_dirty = false
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var any := false
+	for i in mini(load_left, _logs_n.size()):
+		st.append_from(_logs_n[i], 0, Transform3D.IDENTITY)
+		any = true
+	for t in _tanks:
+		st.append_from(t.full if t.ok else t.wreck, 0, Transform3D.IDENTITY)
+		any = true
+	_load_m.visible = any
+	if any:
+		_load_m.mesh = st.commit()
 
 func _build(paint: Color) -> void:
 	add_child(tractor)
@@ -144,11 +182,13 @@ func _build(paint: Color) -> void:
 		3: _cab_aero(lp, paint)
 		_: _cab_classic(lp, paint)
 	_mesh(_body1, lp.done(), mat)
+	var at := []
 	for s: float in [-1.0, 1.0]:
-		_wheel(tractor, Vector3(1.05 * s, 0.54, -sim.front), 0.36, mat, true)
-		_wheel(tractor, Vector3(0.98 * s, 0.54, sim.rear), 0.58, mat)
+		at.append([Vector3(1.05 * s, 0.54, -sim.front), 0.36, true])
+		at.append([Vector3(0.98 * s, 0.54, sim.rear), 0.58, false])
 		if kind == 1:
-			_wheel(tractor, Vector3(0.98 * s, 0.54, sim.rear - 1.2), 0.58, mat)
+			at.append([Vector3(0.98 * s, 0.54, sim.rear - 1.2), 0.58, false])
+	_wheels_on(tractor, at, mat)
 	lp = LowPoly.new()
 	match kind:
 		1: _tank(lp, paint)
@@ -158,9 +198,13 @@ func _build(paint: Color) -> void:
 	var back := sim.axle + 1.8
 	lp.box(Vector3(0, 0.95, back - 0.05), Vector3(2.3, 0.3, 0.12), DARK)
 	_mesh(_body2, lp.done(), mat)
+	_load_m = _mesh(_body2, null, mat)
+	_load_dirty = true
+	at = []
 	for z: float in [sim.axle - 0.62, sim.axle + 0.63]:
 		for s: float in [-1.0, 1.0]:
-			_wheel(trailer, Vector3(0.98 * s, 0.54, z), 0.5, mat)
+			at.append([Vector3(0.98 * s, 0.54, z), 0.5, false])
+	_wheels_on(trailer, at, mat)
 	lp = LowPoly.new()
 	for s: float in [-1.0, 1.0]:
 		lp.box(Vector3(0.9 * s, 0.95, back + 0.02), Vector3(0.4, 0.2, 0.08), Color.WHITE)
@@ -168,7 +212,7 @@ func _build(paint: Color) -> void:
 	_lamp.albedo_color = Color("8c1f1a")
 	_lamp.emission = Color("ff3b26")
 	_lamp.emission_enabled = true
-	_mesh(_body2, lp.done(), _lamp)
+	_mesh(_body2, lp.done(), _lamp).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_build_dust()
 	_build_splash()
 
@@ -275,7 +319,7 @@ func _logs(lp: LowPoly, paint: Color) -> void:
 			var one := LowPoly.new()
 			one.cyl(Vector3(x, y, -4.55), Vector3(x, y, 4.1 + e), 0.225, 0.2, 7,
 				Color("8a5f42").lerp(Color("6c4a37"), rng.randf()), Color("e2b87f"))
-			_logs_n.append(_mesh(_body2, one.done(), _mat))
+			_logs_n.append(one.done())
 
 ## Tank aus einzelnen Kammern. Bei einem Aufprall platzt die nächstgelegene,
 ## übrig bleibt eine aufgerissene Wanne.
@@ -311,10 +355,7 @@ func _tank(lp: LowPoly, paint: Color) -> void:
 			wreck.quad(p0 + zz, p1 + zz, p1 + ze, p0 + ze, Vector3(0, 2.6, m), metal.darkened(0.15))
 			wreck.quad(p0 * Vector3(0.97, 1, 1) + zz + Vector3(0, 0.03, 0), p1 * Vector3(0.97, 1, 1) + zz + Vector3(0, 0.03, 0), p1 * Vector3(0.97, 1, 1) + ze + Vector3(0, 0.03, 0), p0 * Vector3(0.97, 1, 1) + ze + Vector3(0, 0.03, 0), Vector3(0, -9, m), inside)
 		wreck.box(Vector3(0, 1.62, m), Vector3(1.0, 0.06, l - 0.2), Color("f8f6ef"))   # Rest Milch
-		var fm := _mesh(_body2, full.done(), _mat)
-		var wm := _mesh(_body2, wreck.done(), _mat)
-		wm.hide()
-		_tanks.append({z = m, full = fm, wreck = wm, ok = true})
+		_tanks.append({z = m, full = full.done(), wreck = wreck.done(), ok = true})
 
 func _tipper(lp: LowPoly, paint: Color) -> void:
 	_frame(lp, paint)
@@ -418,12 +459,9 @@ func _build_dust() -> void:
 func refill() -> void:
 	load_left = load_max
 	_shaken = 0.0
-	for n in _logs_n:
-		n.show()
 	for t in _tanks:
 		t.ok = true
-		t.full.show()
-		t.wreck.hide()
+	_load_dirty = true
 
 func load_percent() -> int:
 	return roundi(100.0 * load_left / load_max)
@@ -439,13 +477,12 @@ static func loss_for(strength: float, total: int) -> int:
 ## n Teile fliegen beim Aufprall aus dem Auflieger, mit dem Schwung von vorher.
 func lose(n: int, holes := 0) -> void:
 	n = mini(n, load_left)
+	_load_dirty = true
 	for i in n:
 		load_left -= 1
 		if kind == 1:
 			_burst(holes)
 			continue
-		if load_left < _logs_n.size():
-			_logs_n[load_left].hide()
 		if cargo == null:
 			continue
 		var f := Vector2.from_angle(sim.a2)
@@ -481,8 +518,7 @@ func _burst(allowed := 0) -> void:
 	if best.is_empty():
 		return
 	best.ok = false
-	best.full.hide()
-	best.wreck.show()
+	_load_dirty = true
 	if cargo:
 		cargo.burst(trailer.transform * Vector3(0, 2.7, best.z), Vector3(sim.hit_v.x, 0, sim.hit_v.y) * 0.6, trailer.basis)
 	if not remote:
@@ -498,6 +534,13 @@ func fade_near(o: TruckSim) -> void:
 		for m: Vector2 in mine:
 			near = minf(near, m.distance_to(q))
 	var a := clampf(remap(near, 2.4, 3.8, 0.3, 1.0), 0.3, 0.55 if ghost else 1.0)
+	if warm > 0:
+		warm -= 1
+		a = minf(a, 0.99)
+		if _glass == null:
+			_glass = LowPoly.material()
+			_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+			_glass.get_rid()   # erst damit legt Godot den Shader wirklich an
 	_mat.albedo_color.a = a
 	var tr := BaseMaterial3D.TRANSPARENCY_DISABLED if a >= 1.0 else BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
 	if _mat.transparency != tr:
@@ -622,8 +665,7 @@ func _play_remote(dt: float) -> void:
 		load_left = left
 		for i in _tanks.size():   # z. B. nach einem Abriss: schon kaputt, ohne Knall
 			_tanks[i].ok = not holes >> i & 1
-			_tanks[i].full.visible = _tanks[i].ok
-			_tanks[i].wreck.visible = not _tanks[i].ok
+			_load_dirty = true
 	elif left < load_left:
 		sim.hit_v = sim.v2
 		lose(load_left - left, holes)
@@ -660,15 +702,14 @@ func _process(dt: float) -> void:
 	_body1.rotation = Vector3(_pitch, 0, _roll)
 	_body2.rotation = Vector3(0, 0, _roll * 0.8)
 	_spin = fposmod(_spin - sim.speed / 0.54 * dt, TAU)
-	for w in _wheels:
-		w.rotation.x = _spin
+	_turn_wheels()
+	if _load_dirty:
+		_pack()
 	var wet := absf(sim.speed) > 3.0 and visible and track.in_puddle(sim.p1 + Vector2.from_angle(sim.a1) * sim.front)
 	_splash.emitting = wet
 	if wet:
 		_splash.initial_velocity_min = 1.5 + absf(sim.speed) * 0.1
 		_splash.initial_velocity_max = 2.5 + absf(sim.speed) * 0.28
-	for f in _front:
-		f.rotation.y = -sim.steer
 	_lamp.emission_energy_multiplier = 2.5 if sim.braking else 0.0
 	var v := absf(sim.speed)
 	for d in _dust:

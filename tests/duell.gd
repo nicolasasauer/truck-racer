@@ -20,34 +20,50 @@ func put(ahead: float, side: float, v: float, turn := 0.0) -> void:
 	sm.place(b.p1 + f * ahead + Vector2(-f.y, f.x) * side, b.a1 + turn)
 	sm.v1 = Vector2.from_angle(sm.a1) * v; sm.v2 = sm.v1; sm.speed = v
 	g._clear = false
+## Lage quer zur Fahrbahn, rechts positiv
+func quer(p: Vector2) -> float:
+	var l: Vector2 = g.track.locate(p); var d: Vector2 = g.track.dir_at(l.x)
+	return (p - g.track.point_at(l.x)).dot(Vector2(-d.y, d.x))
 func run() -> void:
 	RenderingServer.render_loop_enabled = false
 	await physics_frame
-	# Seitlich hineinlenken
+	DirAccess.remove_absolute(g.RUN_FILE); g._load_run()
+	# Seitlich hineinlenken, nur mit Gas und Lenkrad: Er muss spürbar weichen
 	await start(5)
-	put(1.0, 4.2, g.foe.sim.speed); await frames(2)
-	check("Brenner ist fest", g.foe.solid)
-	var side := 0.0; var gap := 9.0
-	for i in 90:
-		var f := Vector2.from_angle(g.foe.sim.a1); var q := Vector2(-f.y, f.x)
-		g.me.sim.v1 -= q * 0.25; g.me.sim.v2 -= q * 0.25
+	put(1.0, 3.2, g.foe.sim.speed); await frames(2)
+	check("Brenner ist fest und fährt selbst", g.foe.solid and g.foe_free)
+	var gap := 9.0
+	g.hud.gas = true; g.hud.steer = -0.5
+	for i in 120:
 		await physics_frame
-		side = maxf(side, absf(g.foe_side)); gap = minf(gap, g.foe.sim.gap_to(g.me.sim))
-	check("Rempler schiebt ihn zur Seite", side > 0.2, "%.2f m" % side)
+		gap = minf(gap, g.foe.sim.gap_to(g.me.sim))
+	g.hud.steer = 0.0
+	check("Lässt sich abdrängen", g.foe_off.length() > 1.5, "%.2f m in 2 s" % g.foe_off.length())
 	check("Nicht durch ihn hindurch", gap > -0.9, "%.2f m" % gap)
-	put(-60.0, 0.0, 0.0); await frames(420)
-	check("Findet auf seine Linie zurück", absf(g.foe_side) < 0.15 and g.foe_rate > 0.99, "%.2f m, Tempo %.2f" % [g.foe_side, g.foe_rate])
+	g.hud.gas = false; put(-80.0, 0.0, 0.0); await frames(600)
+	check("Findet auf seine Linie zurück", not g.foe_free and g.foe_off.length() < 0.15 and g.foe.sim.speed > 8.0, "%.2f m" % g.foe_off.length())
+	# Ausrollen neben ihm: Er darf mich nicht mitschieben
+	put(1.0, 2.9, 10.0); var from: float = quer(g.me.sim.p1); await frames(180)
+	check("Schiebt mich nicht weg", absf(quer(g.me.sim.p1) - from) < 2.0, "%.2f m" % absf(quer(g.me.sim.p1) - from))
+	# Langsam auf seiner Linie: Er fährt außen vorbei
+	put(60.0, 0.0, 8.0); var hit := 0.0
+	for i in 660:
+		var b: Vector3 = g._bot(); g.hud.steer = b.z; g.hud.gas = g.me.sim.speed < 8.0
+		await physics_frame
+		hit = maxf(hit, g.foe.sim.hit)
+	g.hud.steer = 0.0; g.hud.gas = false
+	var rel: Vector2 = g.foe.sim.p1 - g.me.sim.p1
+	check("Überholt, ohne zu rammen", rel.dot(Vector2.from_angle(g.me.sim.a1)) > 5.0 and hit < 2.0, "%.0f m voraus, Stoß %.1f" % [rel.dot(Vector2.from_angle(g.me.sim.a1)), hit])
 	# Quer vor ihm stehen
-	var t0: float = g.t_race - g.foe_t; var slow := 1.0; var away := 0.0
-	var pos := Vector2.ZERO
-	put(26.0, 0.0, 0.0, PI / 2); g.hud.brake = true
+	await start(5)
+	var t0: float = g.t_race - g.foe_t; var slow := 99.0
+	put(26.0, 0.0, 0.0, PI / 2)
 	for i in 1200:
 		g.me.sim.v1 = Vector2.ZERO; g.me.sim.v2 = Vector2.ZERO
 		await physics_frame
-		slow = minf(slow, g.foe_rate)
-		if g.foe.sim.p1.distance_to(g.me.sim.p1) < 20.0: pos = g.foe.sim.p1
-	away = g.foe.sim.p1.distance_to(g.me.sim.p1); g.hud.brake = false
-	check("Im Weg stehen hält ihn auf", slow < 0.3 and g.t_race - g.foe_t - t0 > 1.0, "Tempo %.2f, %.1f s später" % [slow, g.t_race - g.foe_t - t0])
+		slow = minf(slow, g.foe.sim.speed)
+	var away: float = g.foe.sim.p1.distance_to(g.me.sim.p1)
+	check("Im Weg stehen hält ihn auf", slow < 6.0 and g.t_race - g.foe_t - t0 > 1.0, "%.1f m/s, %.1f s später" % [slow, g.t_race - g.foe_t - t0])
 	check("Aber nicht für immer", away > 40.0, "%.0f m weiter" % away)
 	# 2 Sterne gibt es für „vor Brenner“, auch wenn er später kommt
 	var t: Array = Campaign.targets["5"]
