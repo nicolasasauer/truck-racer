@@ -149,6 +149,11 @@ func run() -> void:
 	check("Lenkung bleibt stufenlos", await pull.call([-0.37]) != null and absf(h.steer + 0.37) < 0.01, str(h.steer))
 	touch(5, Vector2(200, 600), false); await wait(0.1)
 	check("Loslassen klickt nicht", h.steer == 0.0)
+	# Safari auf dem iPhone vergibt große und negative Fingernummern
+	touch(-1184567200, h._steer_c(), true); drag(-1184567200, h._steer_c() + Vector2(80, 0)); await wait(0.05)
+	check("Lenken mit negativer Fingernummer", h.steer > 0.4, "%.2f" % h.steer)
+	touch(-1184567200, h._steer_c(), false); await wait(0.05)
+	check("Auch sie lässt wieder los", h.steer == 0.0)
 	hk.stop(); hk.log.clear(); hk.impact(10.0); hk.notch(2)
 	check("Aufprall geht vor Raste", hk.log.size() == 1 and hk.log[0][0] == Haptik.SCHLAG, str(hk.log))
 	hk.stop(); hk._hit_at = -9.0; hk.impact(3.0); hk.impact(14.0)

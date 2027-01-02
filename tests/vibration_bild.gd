@@ -16,5 +16,5 @@ func run(g) -> void:
 	for i in 20: await physics_frame
 	await shot("_menue")
 	g._begin(); g.state = 3; g.hud.big_l.text = ""
-	g.hud.gas = true; g.hud._steer_id = 5; g.hud.steer = 0.6
+	g.hud.gas = true; g.hud._steering = true; g.hud.steer = 0.6
 	await shot("_lenken"); quit()
