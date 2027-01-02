@@ -48,6 +48,19 @@ func run() -> void:
 	await tap(find_btn(h.root, "Ton: an"))
 	check("Ton aus", AudioServer.is_bus_mute(0))
 	await tap(find_btn(h.root, "Ton: aus"))
+	# Spielername: freiwillig, wird bereinigt, Tasten für den Browser
+	var vorher: String = g.net.names.mine
+	check("Name bereinigt", Rufname.clean("  Förster\n  Fritz🚚 [b]lang lang") == "Förster Frit", Rufname.clean("  Förster\n  Fritz🚚 [b]lang lang"))
+	check("Name ohne lesbare Zeichen ist keiner", Rufname.clean(" \u202e🚚 ") == "")
+	h.web = true; h.keys = false; h.show_name(""); h.show_online(""); await wait(0.1)
+	await tap(find_btn(h.root, "Name eingeben")); await wait(0.05)
+	for z in ["J", "O", "-", "Ä"]: await tap(h.name_pad.find_child("Taste" + z, true, false))
+	check("Name getippt", h.name_edit.text == "Jo-Ä", h.name_edit.text)
+	for p in [h.name_pad, h.panels["name"]]: check("Namenskarte im Bild", root.get_visible_rect().encloses(p.get_global_rect()), str(p.get_global_rect()))
+	check("Namenskarten überlappen nicht", not h.name_pad.get_global_rect().intersects(h.panels["name"].get_global_rect()))
+	await tap(find_btn(h.root, "Fertig"))
+	check("Name übernommen, zurück bei Online", g.net.names.mine == "Jo-Ä" and h.panels["online"].visible and find_btn(h.root, "Name: Jo-Ä") != null)
+	h.rename.emit(vorher); h.web = false; g._menu(); await wait(0.05)
 	h.keys = false   # Touch-Bedienung testen
 	g.truck_i = 0; g.map_i = 0; g.manual = false; h.show_gearbox(false); g._load_map(0); g._show_choice()
 	# Auswahl im Hauptmenü

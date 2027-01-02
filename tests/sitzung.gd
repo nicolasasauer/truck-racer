@@ -49,6 +49,7 @@ func run() -> void:
 	var host := role == "host"
 	g._args["--bot"] = ""
 	g.map_i = 0; g.truck_i = 0; g.paint_i = 0 if host else 1; g._load_map(0); g._show_choice()
+	g.hud.rename.emit("Förster F." if host else "")
 	await wait(0.3)
 	if g.net.no_lan and host: g.net.bt_id = 7
 	if online():
@@ -68,6 +69,9 @@ func run() -> void:
 	if online():
 		var soll := "--browser" in " ".join(OS.get_cmdline_user_args())
 		check("Richtiger Weg (%s)" % ("WebSocket" if soll else "UDP"), (g.net.multiplayer.multiplayer_peer is BtPeer) == soll)
+	# Nur der Gastgeber hat einen Namen
+	var anrede := "Mitfahrer: " if host else "Förster F.: "
+	check("Name in der Lobby", await until(func(): return g.hud.lobby_l.text.begins_with(anrede), 4), g.hud.lobby_l.text.get_slice("\n", 0))
 	# 1. drei Runden hintereinander, mal startet der eine, mal der andere
 	for r in 3:
 		await wait(0.8)

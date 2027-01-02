@@ -57,6 +57,7 @@ Zwei Spieler finden sich per Raumcode über den kleinen Vermittlungsserver in [`
 
 - **App gegen App:** ENet über UDP.
 - **Ein Browser dabei:** WebSocket (`scripts/web_link.gd`), weil Browser kein UDP dürfen. Ein Gastgeber in der App wartet auf beiden Wegen und nimmt, wer zuerst kommt.
+- **Spielername:** freiwillig, höchstens 12 Zeichen, liegt nur auf dem eigenen Gerät und geht beim Verbinden direkt an den Mitfahrer (`scripts/rufname.gd`). Der Server speichert ihn nicht.
 - Sitzungstest: `GODOT=... tests/sitzung.sh --online --browser=gast` (oder `host`, `beide`), vorher `holzlaster-server 127.0.0.1:47119 127.0.0.1:47118` starten.
 
 ## Lizenz

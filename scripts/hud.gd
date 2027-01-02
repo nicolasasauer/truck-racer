@@ -23,6 +23,7 @@ signal join_online(code: String)
 signal search
 signal join(ip: String)
 signal cancel
+signal rename(to: String)
 signal start_race
 signal reset
 signal pause
@@ -103,7 +104,11 @@ var lobby_l: Label
 var ip_box: HBoxContainer
 var ip_edit: LineEdit
 var code_edit: LineEdit
-var code_pad: PanelContainer   # Tasten für den Raumcode, im Browser klappt die Handytastatur nicht auf
+var code_pad: PanelContainer   # Tasten zum Antippen, im Browser klappt die Handytastatur nicht auf
+var name_pad: PanelContainer
+var name_edit: LineEdit
+var name_bs: Array[Button] = []
+var _name_back := "duo"
 var online_l: Label
 var lobby_start: Button
 var res_t: Label
@@ -317,6 +322,7 @@ func _build_panels() -> void:
 	_button(v, "Spiel beitreten", func() -> void: search.emit())
 	_button(v, "Online fahren", func() -> void: show_online(ONLINE_TEXT))
 	bump_b = _button(v, "Kollision: an", func() -> void: bump.emit(not bump_on))
+	_name_button(v)
 	_button(v, "Zurück", func() -> void: cancel.emit())
 
 	v = _panel("online", true)
@@ -333,6 +339,7 @@ func _build_panels() -> void:
 	code_edit.text_submitted.connect(func(t: String) -> void: join_online.emit(t))
 	cb.add_child(code_edit)
 	_button(cb, "Beitreten", func() -> void: join_online.emit(code_edit.text))
+	_name_button(v)
 	_button(v, "Zurück", func() -> void:
 		if web: cancel.emit()
 		else: duo.emit())
@@ -396,7 +403,8 @@ func _build_panels() -> void:
 	ql.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(qr_card)
 	qr_card.hide()
-	_build_code_pad()
+	_build_name()
+	_build_pads()
 	v = _panel("scan")
 	v.custom_minimum_size.x = 640
 	scan_l = _label(v, "", 28, CREAM, false)
@@ -415,27 +423,73 @@ func _build_panels() -> void:
 	_at(note_l, 0.5, 1, -400, -150, 800, 40)
 	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-func _build_code_pad() -> void:
+## Karte mit Tasten für ein Textfeld
+func _build_pad(title: String, e: LineEdit, letters: String, cols: int, type: Callable) -> PanelContainer:
 	var v := _card(root)
-	code_pad = v.get_parent()
-	code_pad.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
-	code_pad.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	code_pad.grow_vertical = Control.GROW_DIRECTION_BOTH
-	code_pad.offset_right = -36
-	code_pad.hide()
-	_label(v, "Code antippen", 32)
+	var pc: PanelContainer = v.get_parent()
+	pc.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	pc.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	pc.grow_vertical = Control.GROW_DIRECTION_BOTH
+	pc.offset_right = -36
+	pc.hide()
+	_label(v, title, 32)
 	var g := GridContainer.new()
-	g.columns = 8
+	g.columns = cols
 	v.add_child(g)
-	for c in Net.LETTERS:
-		_code_key(g, c, func() -> void:
-			if code_edit.text.length() < 5:
-				code_edit.text += c)
-	_button(v, "Löschen", func() -> void: code_edit.text = code_edit.text.left(-1))
+	for c in letters:
+		_code_key(g, c, func() -> void: type.call(c))
+	_button(v, "Löschen", func() -> void: e.text = e.text.left(-1))
+	return pc
+
+func _build_pads() -> void:
+	code_pad = _build_pad("Code antippen", code_edit, Net.LETTERS, 8, func(c: String) -> void:
+		if code_edit.text.length() < 5:
+			code_edit.text += c)
+	name_pad = _build_pad("Name antippen", name_edit, "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜß0123456789- ", 9, func(c: String) -> void:
+		var t := name_edit.text
+		if t.length() < Rufname.LONGEST:   # Wortanfänge groß, der Rest klein
+			name_edit.text += c if t == "" or t.right(1) in " -" else c.to_lower())
+
+func _show_pads() -> void:
+	var touch := web and not keys
+	code_pad.visible = touch and panels["online"].visible
+	name_pad.visible = touch and panels["name"].visible
+
+func _name_button(v: Node) -> void:
+	name_bs.append(_button(v, "", func() -> void:
+		_name_back = "online" if panels["online"].visible else "duo"
+		show_panel("name")))
+
+func show_name(t: String) -> void:
+	name_edit.text = t
+	for b in name_bs:
+		b.text = "Name: " + t if t != "" else "Name eingeben"
+
+func _build_name() -> void:
+	var v := _panel("name", true)
+	# Oben statt mittig, sonst verdeckt die Handytastatur das Feld
+	var pc := panels["name"] as PanelContainer
+	pc.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	pc.grow_vertical = Control.GROW_DIRECTION_END
+	pc.offset_top = 36
+	_label(v, "Dein Name", 56)
+	name_edit = LineEdit.new()
+	name_edit.placeholder_text = "Ohne Namen"
+	name_edit.max_length = Rufname.LONGEST
+	v.add_child(name_edit)
+	var done := func(_t := "") -> void:
+		rename.emit(name_edit.text)
+		show_panel(_name_back)
+	name_edit.text_submitted.connect(done)
+	_button(v, "Fertig", done, true)
+	var l := _label(v, "Freiwillig. Nur dein Mitfahrer sieht ihn.", 27, CREAM, false)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 func _code_key(p: Node, t: String, cb: Callable) -> void:
-	var b := _button(p, t, cb)
+	var b := _button(p, t if t != " " else "Leer", cb)
 	b.name = "Taste" + t
+	if t == " ":
+		b.add_theme_font_size_override("font_size", 22)
 	b.custom_minimum_size = Vector2(62, 72)
 	for st: String in ["normal", "hover", "pressed"]:   # schmaler als normale Knöpfe
 		b.add_theme_stylebox_override(st, _box(Color("dccfb2") if st == "pressed" else CREAM, 10, 4, 4))
@@ -707,10 +761,10 @@ func show_panel(id: String) -> void:
 	if id == "menu":
 		map_card.show()
 	side.visible = id == "menu" or (id == "lobby" and linked)
-	version_l.visible = id in ["menu", "duo", "online", "lobby"]
+	version_l.visible = id in ["menu", "duo", "online", "name", "lobby"]
 	if id != "lobby":
 		qr_card.hide()
-	code_pad.visible = id == "online" and web and not keys
+	_show_pads()
 	race.visible = id in ["", "pause", "result"]
 	touch_on = id == ""
 	_show_pad()
@@ -735,7 +789,7 @@ func use_keys(on: bool) -> void:
 	if keys != on:
 		keys = on
 		_show_pad()
-		code_pad.visible = web and not keys and panels["online"].visible
+		_show_pads()
 
 func note(txt: String, sec := 4.0) -> void:
 	note_l.text = txt

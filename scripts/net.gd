@@ -36,6 +36,7 @@ var active := false
 var online := false        # Spiel läuft über den Vermittlungsserver
 var code := ""             # Raumcode
 var _key := ""             # weist den Gastgeber gegenüber dem Server aus
+var names := Rufname.new()
 var web_only := OS.has_feature("web")   # Browser dürfen kein UDP
 var web := WebLink.new()
 var _by_web := false       # Gast: Der Raum ist nur per WebSocket zu erreichen
@@ -68,6 +69,8 @@ var _leave_at := 0.0
 var round_id := 0          # verhindert, dass ein altes Ergebnis in die neue Runde rutscht
 
 func _ready() -> void:
+	names.name = "Rufname"   # Teil des RPC-Pfads, muss bei beiden gleich sein
+	add_child(names)
 	web.answer.connect(_web_answer)
 	multiplayer.peer_connected.connect(_on_peer)
 	# Verzögert: Die Verbindung darf nicht aufgelöst werden, während Godot sie
