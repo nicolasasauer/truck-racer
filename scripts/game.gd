@@ -30,6 +30,7 @@ var bump := false          # gilt in diesem Spiel (vom Gastgeber)
 var resets := 0           # „Auf die Strecke“ in dieser Runde
 var penalty := 0.0        # Strafsekunden dafür
 var rival_truck := 0
+var rival_name := ""       # leer, wenn der andere keinen Namen hat
 var rival_state := 0       # wo der andere gerade ist (S)
 var host_map := 0
 var _sent_state := -1
@@ -94,6 +95,18 @@ func _ready() -> void:
 		stars[i] = clampi(int(saved[i]), 0, 3)
 	manual = bool(cf.get_value("wahl", "handschaltung", false))
 	hud.show_gearbox(manual)
+	net.names.mine = Rufname.clean(str(cf.get_value("wahl", "name", "")))
+	hud.show_name(net.names.mine)
+	hud.rename.connect(func(t: String) -> void:
+		net.names.mine = Rufname.clean(t)
+		hud.show_name(net.names.mine)
+		_save("wahl", {"name": net.names.mine}))
+	net.names.arrived.connect(func(t: String) -> void:
+		rival_name = t
+		if state == S.LOBBY:
+			_lobby_text()
+		elif state == S.DONE:
+			_show_result())
 	bump_pref = bool(cf.get_value("wahl", "kollision", true))
 	hud.show_bump(bump_pref)
 	hud.bump.connect(func(on: bool) -> void:
@@ -174,7 +187,11 @@ func _ready() -> void:
 	scanner.trouble.connect(func(m: String) -> void:
 		_search()
 		hud.lobby_l.text = m)
-	hud.duo.connect(func() -> void: hud.show_panel("duo"))
+	hud.duo.connect(func() -> void:
+		if hud.web:   # ohne WLAN-Suche und Bluetooth bleibt nur online
+			hud.show_online(Hud.ONLINE_TEXT)
+		else:
+			hud.show_panel("duo"))
 	net.profile_in.connect(_rival_profile)
 	hud.solo.connect(_begin)
 	hud.host.connect(_host)
@@ -224,7 +241,7 @@ func _ready() -> void:
 			_show_result())
 	net.ask_in.connect(func(st: int) -> void:
 		if state in [S.COUNT, S.RACE]:
-			hud.note("Dein Mitfahrer möchte eine neue Runde starten.")
+			hud.note(_foe("Dein Mitfahrer") + " möchte eine neue Runde starten.")
 		else:
 			net.send_start(st))
 	hud.lobby.connect(_to_lobby)
@@ -239,7 +256,7 @@ func _ready() -> void:
 		if state == S.DONE:
 			_show_result()
 		else:
-			hud.note("Dein Gegner ist im Ziel: " + Hud.fmt(t), 6.0))
+			hud.note(_foe("Dein Gegner") + " ist im Ziel: " + Hud.fmt(t), 6.0))
 	if hud.web:   # Tab gewechselt oder Handy gesperrt: Der Browser hält das Bild an
 		_web_hidden = JavaScriptBridge.create_callback(func(_a: Array) -> void:
 			if state in [S.COUNT, S.RACE] and not paused and not net.active:
@@ -437,6 +454,10 @@ func _brief(i: int) -> void:
 		net.send_brief(i)
 	hud.show_brief(i, not net.active or net.is_host())
 
+## Name des anderen, ohne Namen die übliche Anrede
+func _foe(else_say: String) -> String:
+	return rival_name if rival_name != "" else else_say
+
 ## Eigene Auswahl an den anderen schicken (LKW, Farbe, Strecke, Kollision)
 func _tell() -> void:
 	if net.active:
@@ -479,7 +500,7 @@ func _lobby_text() -> void:
 	if rival == null:
 		return
 	hud.lobby_t.text = "Verbunden über Bluetooth" if net.over_bt else ("Online verbunden" if net.online else "Verbunden")
-	var t := "Mitfahrer: %s" % Catalog.TRUCKS[rival_truck].name
+	var t := "%s: %s" % [_foe("Mitfahrer"), Catalog.TRUCKS[rival_truck].name]
 	t += {S.COUNT: ", fährt noch", S.RACE: ", fährt noch", S.DONE: ", im Ziel"}.get(rival_state, ", bereit")
 	t += "\nStrecke: %s\nKollision: %s" % [Catalog.MAPS[map_i if net.is_host() else host_map].name, "an" if bump else "aus"]
 	if not net.is_host():
@@ -491,7 +512,7 @@ func _lost(for_good: bool) -> void:
 	var racing := state in [S.COUNT, S.RACE]
 	hud.show_session(net.session())
 	if racing:
-		hud.note("Dein Mitfahrer ist weg. Du kannst zu Ende fahren." if for_good or net.hosting() else "Verbindung weg, ich verbinde neu …", 5.0)
+		hud.note(_foe("Dein Mitfahrer") + " ist weg. Du kannst zu Ende fahren." if for_good or net.hosting() else "Verbindung weg, ich verbinde neu …", 5.0)
 	elif state == S.DONE:
 		_show_result()
 	elif net.hosting():
@@ -652,6 +673,7 @@ func _search() -> void:
 	net.search()
 
 func _connected() -> void:
+	rival_name = ""
 	scanner.stop()
 	_drop_rival()
 	rival_state = S.LOBBY
@@ -661,6 +683,7 @@ func _connected() -> void:
 		hud.lobby_t.text = "Verbunden"
 		hud.lobby_l.text = "Tausche Auswahl aus …\nHängt es hier, haben beide verschiedene Versionen."
 		hud.show_lobby(true, net.is_host(), false)
+	net.names.send()
 	net.send_profile(truck_i, paint_i, map_i, bump_pref)
 
 ## Der Gastgeber bestimmt die Strecke, jeder seinen eigenen LKW.
@@ -960,13 +983,13 @@ func _show_result() -> void:
 		var dr := me.sim.points
 		if not solo:
 			if both:   # Zu zweit zählt der Durchschnitt beider Fahrer
-				t += "\nMitfahrer: %s, %d %%, %d Punkte" % [Hud.fmt(rival_time), int(rival_cargo), int(rival_drift)]
+				t += "\n%s: %s, %d %%, %d Punkte" % [_foe("Mitfahrer"), Hud.fmt(rival_time), int(rival_cargo), int(rival_drift)]
 				t += "\nEs zählt euer Durchschnitt."
 				tm = (tm + rival_time) / 2.0
 				cg = (cg + rival_cargo) / 2.0
 				dr = (dr + rival_drift) / 2.0
 			else:
-				t += "\nDein Mitfahrer ist noch unterwegs …"
+				t += "\n%s ist noch unterwegs …" % _foe("Dein Mitfahrer")
 		if both:
 			var n := Campaign.stars(stage, tm, cg, dr)
 			hud.res_star_n = n
@@ -981,13 +1004,13 @@ func _show_result() -> void:
 				t += "\n\nHilde nickt. Brenner zahlt. Endlich."
 	elif gone:
 		hud.res_t.text = "Im Ziel"
-		t += "\nDein Gegner hat die Runde verlassen."
+		t += "\n%s hat die Runde verlassen." % _foe("Dein Gegner")
 	elif net.active:
 		if both:
 			hud.res_t.text = "Gewonnen!" if my_time < rival_time else ("Verloren" if my_time > rival_time else "Unentschieden")
-			t += "\nGegner: %s, Ladung %d %%" % [Hud.fmt(rival_time), int(rival_cargo)]
+			t += "\n%s: %s, Ladung %d %%" % [_foe("Gegner"), Hud.fmt(rival_time), int(rival_cargo)]
 		else:
-			t += "\nDein Gegner fährt noch …"
+			t += "\n%s fährt noch …" % _foe("Dein Gegner")
 	elif best > 0.0:
 		t += "\nBestzeit: " + Hud.fmt(best)
 	hud.res_l.text = t

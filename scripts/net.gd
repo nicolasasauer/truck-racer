@@ -1,7 +1,8 @@
 class_name Net
 extends Node
 ## Verbindung zweier Geräte über WLAN/Hotspot (ENet), Bluetooth (BtPeer) oder online
-## (ENet über den Vermittlungsserver in server/, gefunden per Raumcode).
+## (ENet über den Vermittlungsserver in server/, gefunden per Raumcode). Ist ein Browser dabei,
+## läuft es online über WebSocket (WebLink): Ein Gastgeber in der App wartet auf beiden Wegen.
 ## Der Gastgeber bietet beides gleichzeitig an, der Gast sucht über beides,
 ## und was zuerst klappt, wird genommen. Danach merkt das Spiel keinen Unterschied.
 
@@ -28,11 +29,19 @@ const REPLY := "HOLZLASTER!%d"
 static var server := "truckracer.nicolas-iot.eu"
 static var server_port := PORT
 const TELL := "HLR1 "
+const LETTERS := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # im Raumcode, ohne I, O, 0, 1
+static var web_url := "wss://truckracer.nicolas-iot.eu"
 
 var active := false
 var online := false        # Spiel läuft über den Vermittlungsserver
 var code := ""             # Raumcode
 var _key := ""             # weist den Gastgeber gegenüber dem Server aus
+var names := Rufname.new()
+var web_only := OS.has_feature("web")   # Browser dürfen kein UDP
+var web := WebLink.new()
+var _by_web := false       # Gast: Der Raum ist nur per WebSocket zu erreichen
+var _web_at := 0.0         # nächster Versuch, die WebSocket-Leitung aufzubauen
+var _polled := 0.0
 var _ctl: PacketPeerUDP    # Fragen an den Server
 var _srv_ip := ""
 var _dns := -1
@@ -60,6 +69,9 @@ var _leave_at := 0.0
 var round_id := 0          # verhindert, dass ein altes Ergebnis in die neue Runde rutscht
 
 func _ready() -> void:
+	names.name = "Rufname"   # Teil des RPC-Pfads, muss bei beiden gleich sein
+	add_child(names)
+	web.answer.connect(_web_answer)
 	multiplayer.peer_connected.connect(_on_peer)
 	# Verzögert: Die Verbindung darf nicht aufgelöst werden, während Godot sie
 	# gerade noch verarbeitet, sonst stürzt das Spiel beim Verlassen ab.
@@ -78,7 +90,7 @@ func _on_peer(id: int) -> void:
 	_others.clear()
 	_stop_udp()
 	_bt_want = ""
-	over_bt = multiplayer.multiplayer_peer is BtPeer
+	over_bt = multiplayer.multiplayer_peer is BtPeer and not online
 	if not over_bt:
 		bt.stop()
 	# Tote Verbindung nach höchstens 9 s erkennen statt nach einer halben Minute
@@ -91,9 +103,14 @@ func _on_lost() -> void:
 	if not active:
 		return
 	active = false
+	if online and multiplayer.multiplayer_peer is BtPeer:   # alte Leitung samt Resten verwerfen
+		web.stop()
+	_web_at = 0.0
 	if _mode == "host":   # Spiel bleibt offen, der andere kann jederzeit zurück
 		_tell_at = 0.0
-		if (over_bt or online) and not _open_server():
+		if online and web_only:   # wartet an der WebSocket-Leitung weiter
+			multiplayer.multiplayer_peer = null
+		elif (over_bt or online) and not _open_server():
 			_drop()
 		if not online:
 			_listen()
@@ -197,7 +214,7 @@ func join_online(c: String) -> void:
 static func clean_code(c: String) -> String:
 	var out := ""
 	for x in c.to_upper():
-		if x in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789":
+		if x in LETTERS:
 			out += x
 	return out
 
@@ -207,6 +224,10 @@ func _go_online(what: String) -> void:
 	_mode = what
 	_until = _now() + 8.0
 	_tell_at = 0.0
+	_web_at = 0.0
+	_by_web = web_only
+	if web_only:
+		return
 	_ctl = PacketPeerUDP.new()
 	_srv_ip = server if server.is_valid_ip_address() else ""
 	if _srv_ip == "":
@@ -221,9 +242,13 @@ func _poll_online(now: float) -> void:
 		if now > _beat_at:
 			_beat_at = now + 1.0
 			_beat.rpc()
+		if web_only and now - _polled > 1.5:   # Tab war im Hintergrund, Pakete liegen noch im Puffer
+			_heard = now
 		if now - _heard > 7.0:
 			_on_lost()
 			return
+	_polled = now
+	_poll_web(now)
 	if _dns >= 0 and IP.get_resolve_item_status(_dns) != IP.RESOLVER_STATUS_WAITING:
 		_srv_ip = IP.get_resolve_item_address(_dns)
 		IP.erase_resolve_item(_dns)
@@ -232,12 +257,12 @@ func _poll_online(now: float) -> void:
 		if now > _until:
 			_fail("Der Online-Server antwortet nicht. Hast du Internet?")
 			return
-		if _srv_ip == "":
+		if _srv_ip == "" or _by_web:
 			return
 		if now > _tell_at:
 			_tell_at = now + 1.5
 			_ctl.set_dest_address(_srv_ip, server_port)
-			_ctl.put_packet(_wrap("NEU %d" % BuildInfo.NET if _mode == "raum" else "FRAGE %s %d" % [code, BuildInfo.NET]))
+			_ctl.put_packet(_wrap("NEU %d" % BuildInfo.NET if _mode == "raum" else "FRAGE %s %d WEB" % [code, BuildInfo.NET]))
 		while _ctl and _ctl.get_available_packet_count() > 0:
 			_answer(_ctl.get_packet().get_string_from_ascii().trim_prefix(TELL).split(" "))
 		return
@@ -251,11 +276,46 @@ func _poll_online(now: float) -> void:
 			_tell_at = now + 0.7
 			e.host.socket_send(_srv_ip, server_port, _wrap("GAST " + code))
 
+## WebSocket-Leitung aufbauen, halten und benutzen, sobald der andere darüber da ist
+func _poll_web(now: float) -> void:
+	if web.partner and not active and _mode in ["host", "frage"] and _leave_at == 0.0:
+		var server := _mode == "host"
+		if multiplayer.multiplayer_peer is ENetMultiplayerPeer:   # nur der Socket, der Raum bleibt offen
+			multiplayer.multiplayer_peer.close()
+		_mode = "host" if server else "join"
+		_until = now + 8.0
+		_use_peer(BtPeer.new().setup(web, server))
+		return
+	if web.busy() or active or now < _web_at:
+		return
+	_web_at = now + 2.0
+	if _mode == "raum" and web_only:
+		web.open(web_url, "NEU %d" % BuildInfo.NET)
+	elif _mode == "host":
+		web.open(web_url, "GASTGEBER %s %s" % [code, _key])
+	elif _mode == "frage" and _by_web:
+		web.open(web_url, "GAST %s %d" % [code, BuildInfo.NET])
+
+func _web_answer(w: PackedStringArray) -> void:
+	if _mode == "host" and w[0] == "FEHLT":   # Raum abgelaufen, per UDP meldet sich der Server nicht
+		web.stop()
+		if web_only:
+			_fail("Der Raum ist abgelaufen. Eröffne einen neuen.")
+	elif _mode == "raum" and web_only:
+		_answer(w)
+	elif _mode == "frage" and _by_web:
+		if w[0] == "DA":
+			web.partner = true
+			return
+		web.stop()
+		_web_at = _now() + 1.5
+		_answer(w)
+
 func _answer(w: PackedStringArray) -> void:
 	if _mode == "raum" and w.size() == 3 and w[0] == "RAUM":
 		code = w[1]
 		_key = w[2]
-		if not _open_server():
+		if not web_only and not _open_server():
 			_fail("Spiel konnte nicht eröffnet werden.")
 			return
 		_mode = "host"
@@ -264,6 +324,10 @@ func _answer(w: PackedStringArray) -> void:
 	elif _mode == "frage":
 		match w[0]:
 			"OFFEN": _enter_room()
+			"WEB": _by_web = true   # Gastgeber spielt im Browser
+			"WARTE":   # Gastgeber verbindet sich gerade neu oder seine App kann noch keinen WebSocket
+				if _now() > _until - 2.0:
+					_fail("Der Gastgeber ist nicht erreichbar. Hat er die neueste Version der App?")
 			"VOLL":
 				# Kann auch der eigene alte Platz sein, der nach 5 s frei wird
 				if _now() > _until - 2.0:
@@ -387,6 +451,7 @@ func close() -> void:
 	bt.stop()
 
 func _drop() -> void:
+	web.end_room()   # als Gast nur auflegen, den Raum kann nur der Gastgeber schließen
 	var e := multiplayer.multiplayer_peer as ENetMultiplayerPeer
 	if online and e and e.host and _srv_ip != "":   # Platz im Raum sofort freigeben
 		for p in e.host.get_peers():
@@ -409,6 +474,7 @@ func _stop_udp() -> void:
 
 func _process(_dt: float) -> void:
 	var now := _now()
+	web.poll()
 	if _leave_at > 0.0:
 		if now > _leave_at:
 			_drop()
@@ -420,6 +486,9 @@ func _process(_dt: float) -> void:
 		if now > _retry_until:
 			_retry_until = 0.0
 			_fail("Die Verbindung ließ sich nicht wiederherstellen.")
+		elif now > _next_try and _by_web:
+			_mode = "frage"
+			_until = now + 8.0
 		elif now > _next_try and online:
 			_enter_room()
 		elif now > _next_try and last_ip != "":

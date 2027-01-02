@@ -21,8 +21,12 @@ lauf() {  # lauf <Name> <Skript>
 	timeout 300 "$GODOT" --headless --fixed-fps 60 --audio-driver Dummy --path . -s "$2" >"$OUT/$1.txt" 2>&1
 	melde "$1" "$OUT/$1.txt" $?
 }
-sitzung() {  # sitzung <Name> [--funk]
-	timeout 400 tests/sitzung.sh ${2:-} >"$OUT/$1.txt" 2>&1; local rc=$?
+sitzung() {  # sitzung <Name> [Optionen für tests/sitzung.sh]
+	timeout 400 tests/sitzung.sh "${@:2}" >"$OUT/$1.txt" 2>&1
+	sitzung_pruefen "$1" $?
+}
+sitzung_pruefen() {
+	local rc=${2:-0}
 	[ "$(grep -cE '^(host|gast) exit 0$' "$OUT/$1.txt")" -eq 2 ] || rc=1
 	melde "$1" "$OUT/$1.txt" $rc
 }
@@ -41,8 +45,15 @@ if command -v cargo >/dev/null; then
 	(cd server && cargo test -q && cargo build -q --release) >"$OUT/server.txt" 2>&1; rc=$?
 	melde server "$OUT/server.txt" $rc
 	if [ $rc -eq 0 ]; then
-		"$CARGO_TARGET_DIR/release/holzlaster-server" 127.0.0.1:47119 >"$OUT/server-lauf.txt" 2>&1 & SRV=$!
-		sleep 0.5; lauf vermittlung tests/vermittlung.gd; sitzung sitzung-online --online; kill "$SRV"; wait "$SRV" 2>/dev/null
+		"$CARGO_TARGET_DIR/release/holzlaster-server" 127.0.0.1:47119 127.0.0.1:47118 >"$OUT/server-lauf.txt" 2>&1 & SRV=$!
+		sleep 0.5; lauf vermittlung tests/vermittlung.gd; sitzung sitzung-online --online
+		for b in gast host beide; do   # gleichzeitig, jede mit eigenem Spielstand
+			XDG_DATA_HOME=$(mktemp -d -p "$XDG_DATA_HOME") timeout 400 tests/sitzung.sh --online "--browser=$b" >"$OUT/sitzung-browser-$b.txt" 2>&1 &
+			W="${W:-} $!"
+		done
+		wait $W
+		for b in gast host beide; do sitzung_pruefen "sitzung-browser-$b"; done
+		kill "$SRV"; wait "$SRV" 2>/dev/null
 	fi
 else
 	echo "--      server übersprungen (kein Rust auf diesem Rechner)"

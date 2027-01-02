@@ -1,6 +1,6 @@
 class_name BtPeer
 extends MultiplayerPeerExtension
-## Macht aus einer Bluetooth-Verbindung einen Godot-MultiplayerPeer für genau zwei
+## Macht aus einer Bluetooth- oder WebSocket-Verbindung (BtLink, WebLink) einen Godot-MultiplayerPeer für genau zwei
 ## Spieler (Gastgeber = 1, Gast = 2). Das restliche Spiel merkt keinen Unterschied zu WLAN.
 ## Vor jedem Paket steht 1 Byte: Kanal (obere 6 Bit) und Übertragungsart (untere 2).
 
@@ -48,7 +48,7 @@ func _poll() -> void:
 	if now - _said > 2000:
 		_said = now
 		link.send(PackedByteArray([0]), true)
-	# Bluetooth selbst hält die Verbindung auch, wenn die App des anderen schläft
+	# Die Leitung selbst hält die Verbindung auch, wenn die App des anderen schläft
 	if now - _heard > SILENCE:
 		link.stop()
 	if link.state() != BtLink.CONNECTED and _inbox.is_empty():

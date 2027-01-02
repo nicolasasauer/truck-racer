@@ -23,6 +23,7 @@ signal join_online(code: String)
 signal search
 signal join(ip: String)
 signal cancel
+signal rename(to: String)
 signal start_race
 signal reset
 signal pause
@@ -36,6 +37,7 @@ signal notch(k: int)     # Lenkregler rastet: -4..4
 const INK := Color("16211f")
 const CREAM := Color("f6f0e2")
 const RED := Color("c5402e")
+const ONLINE_TEXT := "Eröffne einen Raum und schick den Code weiter. Oder gib den Code ein, den du bekommen hast."
 
 var steer := 0.0
 var gas := false
@@ -102,6 +104,11 @@ var lobby_l: Label
 var ip_box: HBoxContainer
 var ip_edit: LineEdit
 var code_edit: LineEdit
+var code_pad: PanelContainer   # Tasten zum Antippen, im Browser klappt die Handytastatur nicht auf
+var name_pad: PanelContainer
+var name_edit: LineEdit
+var name_bs: Array[Button] = []
+var _name_back := "duo"
 var online_l: Label
 var lobby_start: Button
 var res_t: Label
@@ -130,7 +137,7 @@ var _fingers := {}
 var _note_until := 0.0
 
 func _ready() -> void:
-	set_process_input(web)
+	set_process_input(web or not keys)   # am PC bleibt es bei der Tastatur
 	if web:   # Startwert, danach entscheidet die erste echte Eingabe
 		keys = not bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches", true))
 	var th := Theme.new()
@@ -294,8 +301,7 @@ func _build_panels() -> void:
 	v.custom_minimum_size.x = 300
 	_button(v, "Solo fahren", func() -> void: solo.emit(), true)
 	_button(v, "Kampagne", func() -> void: campaign.emit())
-	# Browser dürfen kein UDP: zu zweit geht dort erst, wenn der Server WebSockets spricht
-	_button(v, "Zu zweit", func() -> void: duo.emit()).visible = not web
+	_button(v, "Zu zweit", func() -> void: duo.emit())
 	var gb := _button(v, "Automatik", func() -> void: gearbox.emit(not manual))
 	gb.name = "Schaltung"
 	var sr := HBoxContainer.new()
@@ -314,8 +320,9 @@ func _build_panels() -> void:
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(v, "Spiel eröffnen", func() -> void: host.emit(), true)
 	_button(v, "Spiel beitreten", func() -> void: search.emit())
-	_button(v, "Online fahren", func() -> void: show_online("Eröffne einen Raum und schick den Code weiter. Oder gib den Code ein, den du bekommen hast."))
+	_button(v, "Online fahren", func() -> void: show_online(ONLINE_TEXT))
 	bump_b = _button(v, "Kollision: an", func() -> void: bump.emit(not bump_on))
+	_name_button(v)
 	_button(v, "Zurück", func() -> void: cancel.emit())
 
 	v = _panel("online", true)
@@ -332,7 +339,10 @@ func _build_panels() -> void:
 	code_edit.text_submitted.connect(func(t: String) -> void: join_online.emit(t))
 	cb.add_child(code_edit)
 	_button(cb, "Beitreten", func() -> void: join_online.emit(code_edit.text))
-	_button(v, "Zurück", func() -> void: duo.emit())
+	_name_button(v)
+	_button(v, "Zurück", func() -> void:
+		if web: cancel.emit()
+		else: duo.emit())
 
 	v = _panel("lobby", true)
 	lobby_t = _label(v, "", 48)
@@ -393,6 +403,8 @@ func _build_panels() -> void:
 	ql.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(qr_card)
 	qr_card.hide()
+	_build_name()
+	_build_pads()
 	v = _panel("scan")
 	v.custom_minimum_size.x = 640
 	scan_l = _label(v, "", 28, CREAM, false)
@@ -410,6 +422,82 @@ func _build_panels() -> void:
 	note_l = _label(root, "", 28)
 	_at(note_l, 0.5, 1, -400, -150, 800, 40)
 	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+## Karte mit Tasten für ein Textfeld
+func _build_pad(title: String, e: LineEdit, letters: String, cols: int, type: Callable) -> PanelContainer:
+	var v := _card(root)
+	var pc: PanelContainer = v.get_parent()
+	pc.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	pc.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	pc.grow_vertical = Control.GROW_DIRECTION_BOTH
+	pc.offset_right = -36
+	pc.hide()
+	_label(v, title, 32)
+	var g := GridContainer.new()
+	g.columns = cols
+	v.add_child(g)
+	for c in letters:
+		_code_key(g, c, func() -> void: type.call(c))
+	_button(v, "Löschen", func() -> void:
+		e.text = e.text.left(-1)
+		e.caret_column = 99)
+	return pc
+
+func _build_pads() -> void:
+	code_pad = _build_pad("Code antippen", code_edit, Net.LETTERS, 8, func(c: String) -> void:
+		if code_edit.text.length() < 5:
+			code_edit.text += c
+			code_edit.caret_column = 9)
+	_label(code_pad.get_child(0), "I, O, 0 und 1 kommen in Codes nicht vor.", 24, CREAM, false)
+	name_pad = _build_pad("Name antippen", name_edit, "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜß0123456789- ", 9, func(c: String) -> void:
+		var t := name_edit.text
+		if t.length() < Rufname.LONGEST:   # Wortanfänge groß, der Rest klein
+			name_edit.text += c if t == "" or t.right(1) in " -" else c.to_lower()
+			name_edit.caret_column = 99)   # falls danach auf einer echten Tastatur weitergetippt wird
+
+func _show_pads() -> void:
+	var touch := web and not keys
+	code_pad.visible = touch and panels["online"].visible
+	name_pad.visible = touch and panels["name"].visible
+
+func _name_button(v: Node) -> void:
+	name_bs.append(_button(v, "", func() -> void:
+		_name_back = "online" if panels["online"].visible else "duo"
+		show_panel("name")))
+
+func show_name(t: String) -> void:
+	name_edit.text = t
+	for b in name_bs:
+		b.text = "Name: " + t if t != "" else "Name eingeben"
+
+func _build_name() -> void:
+	var v := _panel("name", true)
+	# Oben statt mittig, sonst verdeckt die Handytastatur das Feld
+	var pc := panels["name"] as PanelContainer
+	pc.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	pc.grow_vertical = Control.GROW_DIRECTION_END
+	pc.offset_top = 36
+	_label(v, "Dein Name", 56)
+	name_edit = LineEdit.new()
+	name_edit.placeholder_text = "Ohne Namen"
+	name_edit.max_length = Rufname.LONGEST
+	v.add_child(name_edit)
+	var done := func(_t := "") -> void:
+		rename.emit(name_edit.text)
+		show_panel(_name_back)
+	name_edit.text_submitted.connect(done)
+	_button(v, "Fertig", done, true)
+	var l := _label(v, "Freiwillig. Nur dein Mitfahrer sieht ihn.", 27, CREAM, false)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+func _code_key(p: Node, t: String, cb: Callable) -> void:
+	var b := _button(p, t if t != " " else "Leer", cb)
+	b.name = "Taste" + t
+	if t == " ":
+		b.add_theme_font_size_override("font_size", 22)
+	b.custom_minimum_size = Vector2(62, 72)
+	for st: String in ["normal", "hover", "pressed"]:   # schmaler als normale Knöpfe
+		b.add_theme_stylebox_override(st, _box(Color("dccfb2") if st == "pressed" else CREAM, 10, 4, 4))
 
 func _draw_stars(c: Control, n: int, r: float) -> void:
 	for i in 3:
@@ -678,9 +766,12 @@ func show_panel(id: String) -> void:
 	if id == "menu":
 		map_card.show()
 	side.visible = id == "menu" or (id == "lobby" and linked)
-	version_l.visible = id in ["menu", "duo", "online", "lobby"]
+	version_l.visible = id in ["menu", "duo", "online", "name", "lobby"]
 	if id != "lobby":
 		qr_card.hide()
+	_show_pads()
+	if web and id in ["online", "name"]:   # mit echter Tastatur gleich lostippen
+		(code_edit if id == "online" else name_edit).edit()
 	race.visible = id in ["", "pause", "result"]
 	touch_on = id == ""
 	_show_pad()
@@ -694,17 +785,21 @@ func _show_pad() -> void:
 	shift_box.visible = manual and touch_on and not keys
 
 ## Im Browser lässt sich nicht verlässlich erfragen, ob Handy oder PC (iPads melden sich als
-## Mac). Also zeigt es die Eingabe: Finger = Touch-Knöpfe, Taste = Tastatur.
+## Mac). Also zeigt es die Eingabe: Finger = Touch-Knöpfe, Taste oder Controller = keine.
+## Im Menü gilt das nur im Browser, in der App meldet sich auch die Handytastatur als Taste.
 func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch and e.device != InputEvent.DEVICE_ID_EMULATION:
 		use_keys(false)
-	elif e is InputEventKey and touch_on:
+	elif e is InputEventKey and (touch_on or web) and e.keycode not in [KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_VOLUMEMUTE, KEY_BACK]:
+		use_keys(true)
+	elif touch_on and (e is InputEventJoypadButton or e is InputEventJoypadMotion and absf(e.axis_value) > 0.5 and e.axis in [JOY_AXIS_LEFT_X, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]):
 		use_keys(true)
 
 func use_keys(on: bool) -> void:
 	if keys != on:
 		keys = on
 		_show_pad()
+		_show_pads()
 
 func note(txt: String, sec := 4.0) -> void:
 	note_l.text = txt
