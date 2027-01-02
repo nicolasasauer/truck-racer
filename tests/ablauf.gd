@@ -330,7 +330,7 @@ func run() -> void:
 	for i in Campaign.count():   # jede Etappe startet fehlerfrei
 		g._begin(i); await wait(3.2); await wait(0.3)
 		var c: Dictionary = Campaign.stage(i)
-		if g.state != 3 or g.me.kind != c.truck or (c.goal == "duell") != (g.foe != null): check("Etappe %d startet" % i, false)
+		if g.state != 3 or g.me.kind != c.truck or (c.goal == "duell" or i == Campaign.SELBST and Campaign.record_ok()) != (g.foe != null): check("Etappe %d startet" % i, false)
 	g._menu(); g.stars.fill(0); await wait(0.1)
 	check("Menü zeigt wieder eigenen LKW", g.me.kind == g.truck_i and h.side.visible)
 	var cf := ConfigFile.new(); cf.load("user://bestzeit.cfg")

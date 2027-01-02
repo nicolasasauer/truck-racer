@@ -38,6 +38,7 @@ lauf drift tests/drift.gd
 lauf ladung tests/ladung.gd
 lauf loswerden tests/loswerden.gd
 lauf schaltung tests/schaltung.gd
+lauf duell tests/duell.gd
 lauf kollision tests/kollision.gd
 grep -q " 0 am Ende verkeilt, 0 ungültig" "$OUT/kollision.txt" || { echo "FEHLER  kollision: LKWs verkeilt oder ungültig"; bad=$((bad + 1)); }
 sitzung sitzung-wlan

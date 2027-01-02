@@ -518,12 +518,12 @@ func _build_campaign() -> void:
 	chap_text = _label(v, "", 28, CREAM, false)
 	chap_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	chap_text.custom_minimum_size.y = 72
-	# Oben fest, damit die Pfeile bei vier Etappen nicht verrutschen
+	# Oben fest, damit die Pfeile bei mehr Etappen nicht verrutschen
 	var pc := panels["campaign"] as PanelContainer
 	pc.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	pc.grow_vertical = Control.GROW_DIRECTION_END
 	pc.offset_top = 24
-	for k in 4:
+	for k in 5:
 		var b := _button(v, "", func() -> void: pick_stage.emit(Campaign.of(chap)[k]))
 		b.name = "Etappe%d" % k
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -570,14 +570,16 @@ func show_campaign(c: int, st: Array) -> void:
 		sum += int(s)
 	camp_info.text = "%d von %d Sternen" % [sum, st.size() * 3]
 	var all := Campaign.of(c)
-	for k in 4:
+	for k in 5:
 		stage_btns[k].visible = k < all.size()
 		if k >= all.size():
 			continue
 		var i := all[k]
 		var s: Dictionary = Campaign.stage(i)
-		stage_btns[k].disabled = not open
-		stage_btns[k].text = "%d.  %s   (%s)" % [k + 1, s.title, Campaign.goal_name(i)]
+		stage_btns[k].custom_minimum_size.y = 72 if all.size() < 5 else 56
+		var wait := i == Campaign.SELBST and not Campaign.record_ok()
+		stage_btns[k].disabled = not open or wait
+		stage_btns[k].text = "%d.  %s   (%s)" % [k + 1, s.title, Campaign.goal_name(i) if not wait or not open else "erst Etappe %d mit 2 Sternen" % k]
 		stage_btns[k].queue_redraw()
 	show_panel("campaign")
 
@@ -589,7 +591,7 @@ func show_qr(text: String) -> void:
 func show_brief(i: int, can_start: bool) -> void:
 	var s: Dictionary = Campaign.stage(i)
 	brief_t.text = s.title
-	brief_l.text = s.text + "\n\n%s%s · %s · %s" % [Catalog.MAPS[s.map].name, " rückwärts" if s.rev else "", {"klar": "klares Wetter", "nebel": "Nebel", "regen": "nass und rutschig", "nacht": "Nacht", "abend": "Abendsonne"}[s.sky], Catalog.TRUCKS[s.truck].name]
+	brief_l.text = s.text + "\n\n%s%s · %s · %s" % [Catalog.MAPS[s.map].name, " rückwärts" if s.rev else "", {"klar": "klares Wetter", "nebel": "Nebel", "regen": "eisig und rutschig" if Catalog.MAPS[s.map].theme == "winter" else "nass und rutschig", "nacht": "Nacht", "abend": "Abendsonne"}[s.sky], Catalog.TRUCKS[s.truck].name]
 	brief_goal.text = Campaign.goal_text(i)
 	brief_go.visible = can_start
 	brief_back_b.visible = can_start
