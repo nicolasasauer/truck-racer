@@ -8,6 +8,8 @@ Reicht Pakete zwischen zwei Spielern weiter, damit sie sich ohne gemeinsames WLA
 
 Gespeichert wird nichts: Räume und Adressen stehen nur im Arbeitsspeicher und verschwinden eine Minute nach dem letzten Lebenszeichen.
 
+Gegen Missbrauch gibt es Grenzen je Anschluss (IPv4-Adresse oder IPv6-/64): 20 Räume, 20 Browser-Leitungen, 30 Anfragen je Minute. Sind alle 500 Räume belegt, weichen solche, die nie ein Gastgeber übernommen hat, denn mit gefälschtem Absender kommt niemand an den Schlüssel. Gegen eine große Datenflut hilft nur der Schutz des Anbieters.
+
 ## Auf dem VPS einrichten
 
 Kleinster VPS genügt (x86_64, Debian oder Ubuntu, eigene IPv4-Adresse). Als root:
