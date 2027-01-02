@@ -66,6 +66,17 @@ func run() -> void:
 	var away: float = g.foe.sim.p1.distance_to(g.me.sim.p1)
 	check("Im Weg stehen hält ihn auf", slow < 6.0 and g.t_race - g.foe_t - t0 > 1.0, "%.1f m/s, %.1f s später" % [slow, g.t_race - g.foe_t - t0])
 	check("Aber nicht für immer", away > 40.0, "%.0f m weiter" % away)
+	# Rammen kostet beide Ladung, sie fällt hinten herunter. Anlehnen kostet nichts.
+	await start(5); await frames(300)
+	for stark in [false, true]:
+		g.me.refill(); g.foe.refill(); g.cargo.clear()
+		put(1.0, 3.4, g.foe.sim.speed)
+		var q := Vector2.from_angle(g.me.sim.a1); q = Vector2(-q.y, q.x) * (6.0 if stark else 1.0)
+		g.me.sim.v1 -= q; g.me.sim.v2 -= q
+		await frames(60)
+		var weg := [g.me.load_max - g.me.load_left, g.foe.load_max - g.foe.load_left]
+		if stark: check("Rammen kostet beide Ladung", weg[0] > 0 and weg[1] > 0 and weg[0] <= 4 and g.cargo.items.size() > 0, "%s Teile" % str(weg))
+		else: check("Anlehnen kostet nichts", weg == [0, 0], str(weg))
 	# 2 Sterne gibt es für „vor Brenner“, auch wenn er später kommt
 	var t: Array = Campaign.targets["5"]
 	check("2 Sterne vor Brenner", Campaign.stars(5, t[1] + 3.0, 100, 0) == 1 and Campaign.stars(5, t[1] + 3.0, 100, 0, 4.0) == 2)

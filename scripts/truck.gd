@@ -19,6 +19,7 @@ var load_left := 14:   # weniger Ladung macht den Auflieger leichter
 var cargo: Cargo       # Ablage für herausfliegende Teile
 var _logs_n: Array[ArrayMesh] = []
 var _tanks: Array[Dictionary] = []   # Tankkammern: {z, full, wreck, ok}
+var rammed := 0.0                     # s seit dem Rammen: Was der Mitspieler jetzt meldet, fällt hinten herunter
 var _shaken := 0.0                    # Pause, damit ein Unfall nur einmal zählt
 var quiet := false     # im Menü kein Motorlärm
 var sim := TruckSim.new()
@@ -474,8 +475,27 @@ static func loss_for(strength: float, total: int) -> int:
 		return 0
 	return maxi(1, roundi(total * clampf((strength - 2.0) / 14.0, 0.0, 1.0) * 0.4))
 
+const BUMP_MIN := 1.5  # m/s gegen einen anderen LKW: Entlangschrammen kostet nichts
+
+static func loss_for_bump(strength: float, total: int) -> int:
+	if strength < BUMP_MIN:
+		return 0
+	return maxi(1, roundi(total * clampf((strength - 1.0) / 9.0, 0.0, 1.0) * 0.35))
+
+func settle(dt: float) -> void:
+	_shaken -= dt
+
+## Gerammt, von wem auch immer: Die Ladung rutscht hinten herunter. Gleich nach dem Stoß aufrufen,
+## denn sim.hit ist beim nächsten Bild schon wieder gelöscht.
+func feel_bump() -> void:
+	var v := sim.bump
+	sim.bump = 0.0
+	if v >= BUMP_MIN and _shaken <= 0.0:
+		_shaken = 2.0   # wer nicht loslässt, verliert sonst in Sekunden alles
+		lose(loss_for_bump(v, load_max), 0, true)
+
 ## n Teile fliegen beim Aufprall aus dem Auflieger, mit dem Schwung von vorher.
-func lose(n: int, holes := 0) -> void:
+func lose(n: int, holes := 0, back := false) -> void:
 	n = mini(n, load_left)
 	_load_dirty = true
 	for i in n:
@@ -493,9 +513,12 @@ func lose(n: int, holes := 0) -> void:
 		elif kind == 3:
 			z = sim.axle + 2.0
 		var out: Vector2 = Vector2(-f.y, f.x) * side * randf_range(0.5, 3.5) - f * (2.0 if kind == 3 else 0.0)
+		if back:
+			z = sim.axle + (-0.6 if kind == 0 else 1.9)
+			out = Vector2(-f.y, f.x) * side * randf_range(0.0, 1.6) - f * randf_range(3.0, 6.0)
 		var xf := trailer.transform
 		xf.origin = xf * Vector3(side * randf_range(0.2, 1.0), randf_range(2.6, 3.3), z)
-		cargo.throw_out(kind, xf, Vector3(sim.hit_v.x * 0.8 + out.x, randf_range(3.0, 6.5), sim.hit_v.y * 0.8 + out.y))
+		cargo.throw_out(kind, xf, Vector3(sim.hit_v.x * 0.8 + out.x, randf_range(1.0, 3.0) if back else randf_range(3.0, 6.5), sim.hit_v.y * 0.8 + out.y))
 
 ## Geplatzte Tankkammern als Bits, höchstens 10
 func _holes() -> int:
@@ -549,7 +572,7 @@ func fade_near(o: TruckSim) -> void:
 func drive(dt: float, thr: float, brk: float, st: float) -> void:
 	sim.step(dt, thr, brk, st)
 	throttle_vis = thr
-	_shaken -= dt
+	settle(dt)
 	if sim.hit >= HIT_MIN and _shaken <= 0.0:
 		_shaken = 0.6
 		lose(loss_for(sim.hit, load_max))
@@ -601,6 +624,7 @@ func push_state(s: PackedFloat32Array) -> void:
 		_buf.pop_front()
 
 func _play_remote(dt: float) -> void:
+	rammed = maxf(rammed - dt, 0.0)
 	if _buf.is_empty():
 		return
 	while solid and _buf.size() > 2:
@@ -668,7 +692,7 @@ func _play_remote(dt: float) -> void:
 			_load_dirty = true
 	elif left < load_left:
 		sim.hit_v = sim.v2
-		lose(load_left - left, holes)
+		lose(load_left - left, holes, rammed > 0.0)
 
 func _pose(p: Vector2, ang: float, fo: float, ro: float, y_front := INF) -> Transform3D:
 	var f := Vector2.from_angle(ang)

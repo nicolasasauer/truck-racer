@@ -70,6 +70,7 @@ var slip := 0.0        # 0..1 Rutschen der Hinterachsen
 var hit_z := 0.0       # wo es den Auflieger traf (Modell-z, vorne negativ)
 var hit_v := Vector2.ZERO  # Tempo des Aufliegers direkt vor dem Aufprall
 var hit := 0.0         # Stärke des letzten Aufpralls (wird vom Truck gelesen)
+var bump := 0.0        # Stärke des letzten Stoßes gegen einen LKW in m/s (wertet Truck.feel_bump aus)
 var braking := false
 var offroad := false
 var drift := false    # Drift-Knopf gehalten
@@ -438,6 +439,10 @@ func collide_truck(o: TruckSim) -> void:
 			var j := -1.15 * vn / (1.0 / ma + 1.0 / mb + na * na / ia + nb * nb / ib)
 			var t := rel - n * vn
 			var imp := n * j - t.limit_length(1.0) * j * 0.15   # etwas Reibung beim Entlangschrammen
+			if -vn > bump:
+				bump = -vn
+				hit_v = v2
+				hit_z = -ra.dot(Vector2.from_angle(a2)) if i == 1 else -pin
 			if -vn * 0.7 > hit:
 				hit = -vn * 0.7
 				hit_v = v2

@@ -8,7 +8,7 @@ const MAX := 110
 var track: Track
 var items: Array = []   # [Lage, Tempo, Drehachse, Drehtempo, Alter, flüssig, Radius, Sorte, Größe]
 var _heaps: Array[MultiMesh] = []
-var _cloud: CPUParticles3D
+var _clouds: Array[CPUParticles3D] = []   # zwei, weil beim Rammen beide Tanks platzen
 var _mat := LowPoly.material()
 
 func _mesh(kind: int) -> ArrayMesh:
@@ -47,7 +47,8 @@ func _ready() -> void:
 		mi.material_override = _mat
 		add_child(mi)
 		_heaps.append(mm)
-	_build_cloud()
+	for i in 2:
+		_build_cloud()
 
 func throw_out(kind: int, xf: Transform3D, vel: Vector3) -> void:
 	if items.size() >= MAX:
@@ -63,12 +64,16 @@ func burst(at: Vector3, vel: Vector3, turn: Basis) -> void:
 		throw_out(1, Transform3D(turn.scaled(Vector3.ONE * randf_range(0.6, 1.3)), at), vel + Vector3(cos(a) * w, randf_range(3.5, 10.0), sin(a) * w))
 	for i in 5:
 		throw_out(4, Transform3D(turn.rotated(Vector3.UP, randf() * TAU), at), vel + Vector3(randf_range(-6, 6), randf_range(5.0, 11.0), randf_range(-6, 6)))
-	_cloud.position = at
-	_cloud.restart()
+	_puff(at)
+
+func _puff(at: Vector3) -> void:
+	_clouds.reverse()
+	_clouds[0].position = at
+	_clouds[0].restart()
 
 func _build_cloud() -> void:
 	var p := CPUParticles3D.new()
-	_cloud = p
+	_clouds.append(p)
 	p.emitting = false
 	p.local_coords = false
 	var sm := SphereMesh.new()
@@ -106,8 +111,7 @@ func warm_up(at: Vector3) -> void:
 	for kind in 5:
 		throw_out(kind, Transform3D(Basis(), at), Vector3.ZERO)
 		items[-1][4] = 13.5
-	_cloud.position = at
-	_cloud.restart()
+	_puff(at)
 	_show()
 
 func clear() -> void:

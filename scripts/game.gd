@@ -566,6 +566,7 @@ func _make_foe() -> void:
 	add_child(foe)
 	foe.setup(track, Campaign.stage(stage).truck, Catalog.PAINTS[paint_i] if mine else Color("2c2f36"), true)
 	foe.ghost = mine
+	foe.cargo = cargo
 	foe_t = 0.0
 	foe_rate = 1.0
 	foe_free = false
@@ -730,11 +731,14 @@ func _drive_foe(dt: float) -> void:
 	_mirror.copy_body(me.sim)
 	sm.hit = 0.0
 	sm.step(dt, clampf(0.5 - over * 2.0, 0.0, 1.0), clampf(over * 0.5 - 0.3, 0.0, 1.0), clampf(turn / sm.max_steer(), -1.0, 1.0))
+	foe.settle(dt)
 	track.hit_posts(sm.p1 + h * sm.front, 1.7)
 	# Beide Seiten desselben Stoßes: erst mein LKW, dann Brenner gegen mein altes Ich
 	me.sim.collide_truck(sm)
 	var was := sm.v1 + sm.v2
 	sm.collide_truck(_mirror)
+	me.feel_bump()
+	foe.feel_bump()
 	var push := sm.v1 + sm.v2 - was
 	var shove := push.dot(Vector2(-f.y, f.x))
 	if absf(shove) > 0.01 and absf(shove) > absf(push.dot(f)) * 0.5:
@@ -1124,6 +1128,9 @@ func _bump_trucks() -> void:
 	rival.solid = may and _clear
 	if rival.solid:
 		me.sim.collide_truck(rival.sim)
+		if me.sim.bump >= Truck.BUMP_MIN:
+			rival.rammed = 1.5
+		me.feel_bump()   # er merkt denselben Stoß auf seinem Gerät
 
 func _track_progress(dt: float, thr: float) -> void:
 	var loc := track.locate(me.sim.p1)
