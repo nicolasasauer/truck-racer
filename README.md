@@ -4,7 +4,7 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android, Windows
 
 ## Starten
 - Godot 4.7.1 öffnen, Ordner importieren, F5.
-- PC: WASD oder Pfeile, Leertaste = Drift, Q/E = schalten (bei Handschaltung), R = auf die Strecke, Esc = Pause, F11 = Vollbild.
+- PC: WASD oder Pfeile, Leertaste = Drift, Q/E = schalten (bei Handschaltung, bringt mehr Kraft als die Automatik), R = auf die Strecke, Esc = Pause, F11 = Vollbild.
 - Controller (USB/Bluetooth): linker Stick oder Steuerkreuz = lenken, RT/A = Gas, LT/B = Bremse, X = Drift, LB/RB = schalten, Y = auf die Strecke, Start = Pause. Menüs per Touch oder Maus. Am Handy und Tablet verschwinden die Touch-Knöpfe, sobald Controller oder Tastatur benutzt werden, und kommen bei Berührung wieder.
 - **Neues Release:** `tools/version.sh 0.9.0` ausführen (mit `--netz`, wenn sich der Mehrspieler-Teil ändert) und per PR auf `main` bringen. Nach dem Merge prüft, baut und signiert die CI und legt unter „Releases“ APK, Windows- und Webversion ab (`.github/workflows/release.yml`). Dafür muss einmalig das Secret `KEYSTORE_BASE64` hinterlegt sein.
 - Von Hand bauen: `GODOT=... KEYSTORE=... ANDROID_HOME=... JAVA_HOME=... tools/build.sh zielordner`

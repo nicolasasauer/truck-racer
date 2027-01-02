@@ -30,7 +30,7 @@ func run() -> void:
 		match st.goal:
 			"zeit": t = [snappedf(a[0] * 0.98, 1), snappedf(a[0] * 1.1, 1), 0]
 			"ladung": t = [97, 85, snappedf(a[0] * 1.12, 1)]
-			"leer": t = [5, 35, snappedf(a[0] * 1.3, 1)]   # Zeit zum Rammen, siehe tests/loswerden.gd
+			"leer": t = [5, 35, snappedf(a[0] * 1.4, 1)]   # Zeit zum Rammen, siehe tests/loswerden.gd
 			"duell":
 				g.lane_bias = -2.4
 				var d: Array = await drive(i, 4.3, false)

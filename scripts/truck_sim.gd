@@ -39,6 +39,14 @@ const DRIFT_TURN := 0.5       # zieht die Fahrtrichtung zur Nase: enge Kurven ge
 const SWING_ANGLE := 0.95   # Auflieger schwenkt weiter aus als die Zugmaschine
 const TOPS: Array[float] = [4.5, 8.5, 13.0, 18.0, 23.5, 34.0]   # Höchsttempo je Gang in m/s
 const SUB := 4
+# Die Automatik schont den Motor: Sie schaltet früh hoch und gibt weniger Kraft. Quält sich der
+# LKW bei Vollgas, etwa am Berg, schaltet sie zurück und holt eine Weile alles heraus (Kickdown).
+const AUTO_UP := 0.62
+const AUTO_FORCE := 0.89
+const KICK_BELOW := 15.0     # m/s, schneller ist er nicht in Not
+const KICK_UP := 0.92
+const KICK_LAG := 0.5        # s ohne nennenswerte Beschleunigung
+const KICK_HOLD := 3.0       # s
 # Leerer Auflieger: Was vom vollen Wert übrig bleibt (Masse, Achslasten, Halt, Luftwiderstand)
 const EMPTY_MASS := 0.5
 const EMPTY_REAR := 0.8      # die Hinterachse trägt weniger Auflieger mit
@@ -71,6 +79,9 @@ var drift_v := 0.0     # Tempo beim Beginn des Drifts
 var guard := 0.0      # Fahrhilfe, klingt nach dem Drift langsam ab
 var swing := 0.0      # Quertempo des Aufliegerhecks in m/s
 var manual := false    # Handschaltung
+var _lag := 0.0
+var _kick := 0.0
+var _v_old := 0.0
 var gear := 1
 var rpm := 0.0         # 0..1, ab 1 im Begrenzer
 var points := 0.0      # Driftpunkte
@@ -107,17 +118,22 @@ func shift(d: int) -> bool:
 	gear = g
 	return ok
 
-func _gearbox() -> float:
+func _gearbox(dt: float, throttle: float) -> float:
 	var v := absf(speed)
 	if not manual:
-		while gear < 6 and v > TOPS[gear - 1] * 0.93:
+		var slow := throttle > 0.9 and v < KICK_BELOW and v - _v_old < 0.3 * dt
+		_lag = minf(_lag + dt, KICK_LAG + 0.1) if slow else maxf(_lag - dt * 2.0, 0.0)
+		_kick = KICK_HOLD if _lag > KICK_LAG else maxf(_kick - dt, 0.0)
+		var up := KICK_UP if _kick > 0.0 and throttle > 0.5 else AUTO_UP
+		while gear < 6 and v > TOPS[gear - 1] * up:
 			gear += 1
-		while gear > 1 and v < TOPS[gear - 2] * 0.76:
+		while gear > 1 and v < TOPS[gear - 2] * up * 0.8:
 			gear -= 1
+	_v_old = v
 	rpm = v / TOPS[gear - 1]
 	if not manual:
-		return 1.0
-	# Bestes Drehzahlband 0,6 bis 0,95: dort etwas mehr Kraft als die Automatik
+		return 1.0 if _kick > 0.0 else AUTO_FORCE
+	# Bestes Drehzahlband 0,6 bis 0,95: dort mehr Kraft als die Automatik
 	if rpm > 1.0:   # Begrenzer; Motorbremse übernimmt der Rollwiderstand
 		return 0.0
 	if gear == 1:
@@ -139,6 +155,9 @@ func place(p: Vector2, ang: float) -> void:
 	speed = 0.0
 	gear = 1
 	rpm = 0.0
+	_lag = 0.0
+	_kick = 0.0
+	_v_old = 0.0
 	slip = 0.0
 	loose = 0.0
 	guard = 0.0
@@ -198,7 +217,7 @@ func step(dt: float, throttle: float, brake_in: float, steer_in: float) -> void:
 	var air := drag * lerpf(EMPTY_DRAG, 1.0, cargo)
 	var swing_max := SWING_ANGLE * lerpf(EMPTY_SWING, 1.0, cargo)
 	# Gas/Bremse, unter Schritttempo wird Bremse zu Rückwärtsgang
-	var torque := _gearbox()
+	var torque := _gearbox(dt, throttle)
 	var drive := 0.0
 	var brk := 0.0
 	if throttle > 0.0:

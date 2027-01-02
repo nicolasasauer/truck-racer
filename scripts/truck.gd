@@ -410,12 +410,12 @@ static func loss_for(strength: float, total: int) -> int:
 	return maxi(1, roundi(total * clampf((strength - 2.0) / 14.0, 0.0, 1.0) * 0.4))
 
 ## n Teile fliegen beim Aufprall aus dem Auflieger, mit dem Schwung von vorher.
-func lose(n: int) -> void:
+func lose(n: int, holes := 0) -> void:
 	n = mini(n, load_left)
 	for i in n:
 		load_left -= 1
 		if kind == 1:
-			_burst()
+			_burst(holes)
 			continue
 		if load_left < _logs_n.size():
 			_logs_n[load_left].hide()
@@ -433,10 +433,22 @@ func lose(n: int) -> void:
 		xf.origin = xf * Vector3(side * randf_range(0.2, 1.0), randf_range(2.6, 3.3), z)
 		cargo.throw_out(kind, xf, Vector3(sim.hit_v.x * 0.8 + out.x, randf_range(3.0, 6.5), sim.hit_v.y * 0.8 + out.y))
 
-## Die heile Tankkammer, die dem Aufprall am nächsten liegt, platzt.
-func _burst() -> void:
+## Geplatzte Tankkammern als Bits, höchstens 10
+func _holes() -> int:
+	var bits := 0
+	for i in _tanks.size():
+		if not _tanks[i].ok:
+			bits |= 1 << i
+	return bits
+
+## Die heile Tankkammer, die dem Aufprall am nächsten liegt, platzt. Beim Mitspieler nur eine aus
+## allowed (Bits), falls seine Version das mitschickt.
+func _burst(allowed := 0) -> void:
 	var best := {}
-	for t in _tanks:
+	for i in _tanks.size():
+		var t := _tanks[i]
+		if allowed and not allowed >> i & 1:
+			continue
 		if t.ok and (best.is_empty() or absf(t.z - sim.hit_z) < absf(best.z - sim.hit_z)):
 			best = t
 	if best.is_empty():
@@ -481,9 +493,11 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 func state() -> PackedFloat32Array:
+	# Welche Tankkammern geplatzt sind, steckt in den Nachkommastellen der Ladung: Ältere
+	# Versionen runden ab und verstehen das Paket weiterhin.
 	# Uhr der Simulation, nicht Echtzeit: Nach einem Ruckler rechnet Godot mehrere
 	# Schritte auf einmal, die sonst alle denselben Zeitstempel hätten.
-	return PackedFloat32Array([Engine.get_physics_frames() / 60.0, sim.p1.x, sim.p1.y, sim.a1, sim.a2, sim.speed, sim.steer, load_left, sim.loose])
+	return PackedFloat32Array([Engine.get_physics_frames() / 60.0, sim.p1.x, sim.p1.y, sim.a1, sim.a2, sim.speed, sim.steer, load_left + _holes() / 1024.0, sim.loose])
 
 ## Zustand des Mitspielers. s[0] ist dessen Uhr: So bleibt die Bewegung auch dann
 ## gleichmäßig, wenn Pakete unregelmäßig ankommen oder fehlen (Bluetooth!).
@@ -575,12 +589,17 @@ func _play_remote(dt: float) -> void:
 	sim.loose = b[8]
 	sim.slip = clampf((absf(sim.swing) - 0.8) / 4.0, 0.0, 1.0)
 	var left := clampi(int(a[7]), 0, load_max)
+	var holes := roundi(fposmod(a[7], 1.0) * 1024.0)
 	if left > load_left:
 		refill()
 		load_left = left
+		for i in _tanks.size():   # z. B. nach einem Abriss: schon kaputt, ohne Knall
+			_tanks[i].ok = not holes >> i & 1
+			_tanks[i].full.visible = _tanks[i].ok
+			_tanks[i].wreck.visible = not _tanks[i].ok
 	elif left < load_left:
 		sim.hit_v = sim.v2
-		lose(load_left - left)
+		lose(load_left - left, holes)
 
 func _pose(p: Vector2, ang: float, fo: float, ro: float, y_front := INF) -> Transform3D:
 	var f := Vector2.from_angle(ang)
@@ -628,7 +647,7 @@ func _process(dt: float) -> void:
 		d.color = Color(1, 1, 1, clampf(v / 30.0 + sim.slip * 0.8, 0.0, 1.0))
 	if remote:
 		return
-	# Automatikgetriebe nur für Klang und Anzeige
+	# Gang und Drehzahl für Klang und Anzeige
 	if sim.gear != gear:
 		if sim.gear > gear:
 			_air.play()
