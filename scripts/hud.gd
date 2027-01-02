@@ -120,7 +120,8 @@ var _outlines := {}
 var track: Track
 var dots: Array = []
 var _map_pts := PackedVector2Array()
-var _steer_id := -1
+var _steering := false    # eigener Merker, weil Safari auch negative Fingernummern vergibt
+var _steer_id := 0
 var _steer_from := Vector2.ZERO
 var _notch := 0           # zuletzt gemeldete Raste, 99 = dazwischen
 var vib_on := true
@@ -685,7 +686,7 @@ func show_panel(id: String) -> void:
 	_show_pad()
 	if not touch_on:
 		_fingers.clear()
-		_steer_id = -1
+		_steering = false
 		_update_touch()
 
 func _show_pad() -> void:
@@ -769,7 +770,7 @@ func _draw_pad() -> void:
 		var to := c + Vector2(k * 27.5, -72 if k % 4 else -80)
 		pad.draw_line(from + Vector2(0, 3), to - Vector2(0, 3), Color(INK, 0.75), 13.0)
 		pad.draw_line(from, to, Color("f0a830") if on else CREAM, 7.0)
-	pad.draw_circle(c + Vector2(steer * 110, 0), 50.0, CREAM if _steer_id >= 0 else Color(CREAM, 0.8))
+	pad.draw_circle(c + Vector2(steer * 110, 0), 50.0, CREAM if _steering else Color(CREAM, 0.8))
 	for b: Array in [[_gas_c(), 98.0, gas, "Gas", Color("3f7f5f")], [_brake_c(), 76.0, brake, "Bremse", RED], [_drift_c(), 74.0, drift, "Drift", Color("c98a1e")]]:
 		pad.draw_circle(b[0], b[1] + 5.0, Color(CREAM, 0.75))
 		pad.draw_circle(b[0], b[1], b[4] if b[2] else Color(b[4].darkened(0.08), 0.92))
@@ -783,7 +784,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch:
 		var p: Vector2 = e.position - off
 		if e.pressed:
-			if p.x < pad.size.x * 0.45 and _steer_id < 0:
+			if p.x < pad.size.x * 0.45 and not _steering:
+				_steering = true
 				_steer_id = e.index
 				_steer_from = p
 				_notch = 0
@@ -791,12 +793,12 @@ func _unhandled_input(e: InputEvent) -> void:
 				_fingers[e.index] = p
 		else:
 			_fingers.erase(e.index)
-			if e.index == _steer_id:
-				_steer_id = -1
+			if _steering and e.index == _steer_id:
+				_steering = false
 				steer = 0.0
 	elif e is InputEventScreenDrag:
 		var p: Vector2 = e.position - off
-		if e.index == _steer_id:
+		if _steering and e.index == _steer_id:
 			# Mitwandern, damit Gegenlenken sofort greift
 			var dx := clampf(p.x - _steer_from.x, -125.0, 125.0)
 			_steer_from.x = p.x - dx
@@ -811,7 +813,7 @@ func _update_touch() -> void:
 	gas = false
 	brake = false
 	drift = false
-	if _steer_id < 0:
+	if not _steering:
 		steer = 0.0
 	for p: Vector2 in _fingers.values():
 		var g := p.distance_to(_gas_c()) - 98.0
