@@ -1,13 +1,14 @@
 # Holzlaster Rallye 
 
-LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android.
+LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android, Windows und Browser.
 
 ## Starten
 - Godot 4.7.1 öffnen, Ordner importieren, F5.
 - PC: WASD oder Pfeile, Leertaste = Drift, Q/E = schalten (bei Handschaltung), R = auf die Strecke, Esc = Pause, F11 = Vollbild.
 - Controller (USB/Bluetooth): linker Stick oder Steuerkreuz = lenken, RT/A = Gas, LT/B = Bremse, X = Drift, LB/RB = schalten, Y = auf die Strecke, Start = Pause. Menüs per Touch oder Maus.
-- **Neues Release:** `tools/version.sh 0.9.0` ausführen (mit `--netz`, wenn sich der Mehrspieler-Teil ändert) und per PR auf `main` bringen. Nach dem Merge prüft, baut und signiert die CI und legt unter „Releases“ APK und Windows-Version ab (`.github/workflows/release.yml`). Dafür muss einmalig das Secret `KEYSTORE_BASE64` hinterlegt sein.
+- **Neues Release:** `tools/version.sh 0.9.0` ausführen (mit `--netz`, wenn sich der Mehrspieler-Teil ändert) und per PR auf `main` bringen. Nach dem Merge prüft, baut und signiert die CI und legt unter „Releases“ APK, Windows- und Webversion ab (`.github/workflows/release.yml`). Dafür muss einmalig das Secret `KEYSTORE_BASE64` hinterlegt sein.
 - Von Hand bauen: `GODOT=... KEYSTORE=... ANDROID_HOME=... JAVA_HOME=... tools/build.sh zielordner`
+- **Webversion:** `GODOT=... VORLAGEN=... tools/web.sh zielordner` baut `Holzlaster-Rallye-Web.zip`, ohne Android-SDK und Schlüssel. Die Seite dazu (`/spielen`) liegt im Repo der Webseite, dort übernimmt `spiel-holen.sh` das neueste Release. Im Browser geht vorerst nur solo, weil es dort kein UDP gibt.
 - Immer denselben Keystore verwenden, sonst nimmt Android das Update nicht an. Der Keystore gehört nicht ins Git-Repo.
 
 ## Aufbau

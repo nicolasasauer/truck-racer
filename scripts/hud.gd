@@ -59,6 +59,7 @@ var rpm_c := Control.new()
 var rpm := 0.0
 var manual := false
 var shift_box := VBoxContainer.new()
+var web := OS.has_feature("web")
 var keys := not OS.has_feature("mobile")   # PC: Tastatur statt Touch-Knöpfe
 var chap := 0
 var stars: Array = []
@@ -128,6 +129,9 @@ var _fingers := {}
 var _note_until := 0.0
 
 func _ready() -> void:
+	set_process_input(web)
+	if web:   # Startwert, danach entscheidet die erste echte Eingabe
+		keys = not bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches", true))
 	var th := Theme.new()
 	th.default_font = _reg
 	th.default_font_size = 28
@@ -289,7 +293,8 @@ func _build_panels() -> void:
 	v.custom_minimum_size.x = 300
 	_button(v, "Solo fahren", func() -> void: solo.emit(), true)
 	_button(v, "Kampagne", func() -> void: campaign.emit())
-	_button(v, "Zu zweit", func() -> void: duo.emit())
+	# Browser dürfen kein UDP: zu zweit geht dort erst, wenn der Server WebSockets spricht
+	_button(v, "Zu zweit", func() -> void: duo.emit()).visible = not web
 	var gb := _button(v, "Automatik", func() -> void: gearbox.emit(not manual))
 	gb.name = "Schaltung"
 	var sr := HBoxContainer.new()
@@ -531,7 +536,7 @@ func show_lobby(is_linked: bool, is_host: bool, can_scan: bool) -> void:
 func show_gearbox(m: bool) -> void:
 	manual = m
 	panels["menu"].find_child("Schaltung", true, false).text = "Handschaltung" if m else "Automatik"
-	shift_box.visible = m and not keys
+	_show_pad()
 
 func _card(p: Node) -> VBoxContainer:
 	var pc := PanelContainer.new()
@@ -676,13 +681,29 @@ func show_panel(id: String) -> void:
 	if id != "lobby":
 		qr_card.hide()
 	race.visible = id in ["", "pause", "result"]
-	pad.visible = id == "" and not keys
 	touch_on = id == ""
-	shift_box.visible = manual and not keys and id == ""
+	_show_pad()
 	if not touch_on:
 		_fingers.clear()
 		_steer_id = -1
 		_update_touch()
+
+func _show_pad() -> void:
+	pad.visible = touch_on and not keys
+	shift_box.visible = manual and touch_on and not keys
+
+## Im Browser lässt sich nicht verlässlich erfragen, ob Handy oder PC (iPads melden sich als
+## Mac). Also zeigt es die Eingabe: Finger = Touch-Knöpfe, Taste = Tastatur.
+func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch and e.device != InputEvent.DEVICE_ID_EMULATION:
+		use_keys(false)
+	elif e is InputEventKey and touch_on:
+		use_keys(true)
+
+func use_keys(on: bool) -> void:
+	if keys != on:
+		keys = on
+		_show_pad()
 
 func note(txt: String, sec := 4.0) -> void:
 	note_l.text = txt
