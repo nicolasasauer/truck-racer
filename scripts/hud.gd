@@ -60,6 +60,7 @@ var load_l: Label
 var rpm_c := Control.new()
 var rpm := 0.0
 var manual := false
+var gear_hint: Label
 var shift_box := VBoxContainer.new()
 var web := OS.has_feature("web")
 var keys := not OS.has_feature("mobile")   # PC: Tastatur statt Touch-Knöpfe
@@ -304,6 +305,8 @@ func _build_panels() -> void:
 	_button(v, "Zu zweit", func() -> void: duo.emit())
 	var gb := _button(v, "Automatik", func() -> void: gearbox.emit(not manual))
 	gb.name = "Schaltung"
+	gear_hint = _label(v, "", 24, CREAM, false)
+	gear_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var sr := HBoxContainer.new()
 	v.add_child(sr)
 	var tb := _button(sr, "Ton: an", func() -> void: mute.emit(cb_text_toggle()))
@@ -634,6 +637,7 @@ func show_lobby(is_linked: bool, is_host: bool, can_scan: bool) -> void:
 func show_gearbox(m: bool) -> void:
 	manual = m
 	panels["menu"].find_child("Schaltung", true, false).text = "Handschaltung" if m else "Automatik"
+	gear_hint.text = "Mehr Kraft, wenn du gut schaltest" if m else "Schaltet früh und fährt entspannt"
 	_show_pad()
 
 func _card(p: Node) -> VBoxContainer:

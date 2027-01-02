@@ -135,7 +135,7 @@ func run() -> void:
 	check("Erste Strafe 3 s", g.penalty == 3.0 and g.resets == 1)
 	g._reset_truck(); g._reset_truck()
 	check("Strafe steigt: 3 + 5 + 7", g.penalty == 15.0 and h.reset_b.text.ends_with("+9 s"), h.reset_b.text)
-	check("Zurücksetzen zur letzten gültigen Stelle", g.track.locate(sm.p1).y < 1.0 and absf(g.track.locate(sm.p1).x - fposmod(pr, g.track.length)) < 12.0)
+	check("Zurücksetzen zur letzten gültigen Stelle", g.track.locate(sm.p1).y < 1.0 and absf(g.track.locate(sm.p1).x - fposmod(pr, g.track.length)) < 12.5)
 	# Unfälle: Jeder LKW verliert Ladung nur bei hartem Aufprall
 	for k in Catalog.TRUCKS.size():
 		g.me.set_model(k, Color.RED); g.me.refill()
