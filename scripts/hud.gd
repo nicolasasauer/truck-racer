@@ -445,6 +445,7 @@ func _build_pads() -> void:
 	code_pad = _build_pad("Code antippen", code_edit, Net.LETTERS, 8, func(c: String) -> void:
 		if code_edit.text.length() < 5:
 			code_edit.text += c)
+	_label(code_pad.get_child(0), "I, O, 0 und 1 kommen in Codes nicht vor.", 24, CREAM, false)
 	name_pad = _build_pad("Name antippen", name_edit, "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜß0123456789- ", 9, func(c: String) -> void:
 		var t := name_edit.text
 		if t.length() < Rufname.LONGEST:   # Wortanfänge groß, der Rest klein
