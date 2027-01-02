@@ -80,6 +80,7 @@ func run() -> void:
 		var info := "%d von %d Schritten Kontakt, tiefste Überlappung %.2f m, %d tief, max %.0f km/h, Strecke %.0f m" % [hits, n, -low, inn, top * 3.6, g.progress]
 		if an: check("LKWs prallen aufeinander und bleiben getrennt", hits > 0 and inn < n * 0.02 and top < 40.0 and g.progress > 200.0, info)
 		else: check("Ohne Kollision fährt man hindurch", inn > 20, info)
+		if an: check("Rammen kostet Ladung, beide sehen es", g.me.load_left < g.me.load_max and (g.rival == null or g.rival.load_left < g.rival.load_max), "ich %d von %d" % [g.me.load_left, g.me.load_max])
 		quit(bad); return
 	var kamp := "--kampagne" in OS.get_cmdline_user_args()
 	if kamp:

@@ -1,17 +1,17 @@
 class_name Cargo
 extends Node3D
 ## Herausgeschleuderte Ladung: fliegt, springt, bleibt kurz liegen. Reine Optik,
-## die Teile behindern niemanden.
+## die Teile behindern niemanden. Je Sorte ein einziger Zeichenaufruf, sonst ruckelt
+## der Browser nach jedem Aufprall.
 
 const MAX := 110
 var track: Track
-var items: Array = []   # [Node, Tempo, Drehachse, Drehtempo, Alter, flüssig, Radius]
-var _meshes := {}
+var items: Array = []   # [Lage, Tempo, Drehachse, Drehtempo, Alter, flüssig, Radius, Sorte, Größe]
+var _heaps: Array[MultiMesh] = []
+var _clouds: Array[CPUParticles3D] = []   # zwei, weil beim Rammen beide Tanks platzen
 var _mat := LowPoly.material()
 
 func _mesh(kind: int) -> ArrayMesh:
-	if _meshes.has(kind):
-		return _meshes[kind]
 	var lp := LowPoly.new()
 	match kind:
 		0:   # Stamm
@@ -32,19 +32,29 @@ func _mesh(kind: int) -> ArrayMesh:
 			lp.box(Vector3(0, 0, 0.8), Vector3(0.07, 0.62, 0.4), Color("4f86a5"), Vector2(1, 0.6))
 			for s: float in [-1.0, 1.0]:
 				lp.box(Vector3(0.2 * s, 0.09, -0.45), Vector3(0.08, 0.1, 0.1), Color("1c2426"))
-	_meshes[kind] = lp.done()
-	return _meshes[kind]
+	return lp.done()
+
+func _ready() -> void:
+	for kind in 5:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _mesh(kind)
+		mm.instance_count = MAX
+		mm.visible_instance_count = 0
+		mm.custom_aabb = AABB(Vector3(-500, -100, -500), Vector3(1000, 300, 1000))
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = _mat
+		add_child(mi)
+		_heaps.append(mm)
+	for i in 2:
+		_build_cloud()
 
 func throw_out(kind: int, xf: Transform3D, vel: Vector3) -> void:
 	if items.size() >= MAX:
-		items.pop_front()[0].queue_free()
-	var mi := MeshInstance3D.new()
-	mi.mesh = _mesh(kind)
-	mi.material_override = _mat
-	mi.transform = xf
-	add_child(mi)
+		items.pop_front()
 	var ax := Vector3(randf_range(-0.4, 0.4), randf_range(-1, 1), randf_range(-1, 1)).normalized()
-	items.append([mi, vel, ax, randf_range(2.0, 6.0), 0.0, kind == 1, 0.22 if kind != 1 else 0.1])
+	items.append([xf, vel, ax, randf_range(2.0, 6.0), 0.0, kind == 1, 0.22 if kind != 1 else 0.1, kind, 1.0])
 
 ## Tankkammer platzt: Milchfontäne, Blechteile und eine kurze weiße Wolke
 func burst(at: Vector3, vel: Vector3, turn: Basis) -> void:
@@ -54,7 +64,18 @@ func burst(at: Vector3, vel: Vector3, turn: Basis) -> void:
 		throw_out(1, Transform3D(turn.scaled(Vector3.ONE * randf_range(0.6, 1.3)), at), vel + Vector3(cos(a) * w, randf_range(3.5, 10.0), sin(a) * w))
 	for i in 5:
 		throw_out(4, Transform3D(turn.rotated(Vector3.UP, randf() * TAU), at), vel + Vector3(randf_range(-6, 6), randf_range(5.0, 11.0), randf_range(-6, 6)))
+	_puff(at)
+
+func _puff(at: Vector3) -> void:
+	_clouds.reverse()
+	_clouds[0].position = at
+	_clouds[0].restart()
+
+func _build_cloud() -> void:
 	var p := CPUParticles3D.new()
+	_clouds.append(p)
+	p.emitting = false
+	p.local_coords = false
 	var sm := SphereMesh.new()
 	sm.radial_segments = 6
 	sm.rings = 3
@@ -83,38 +104,55 @@ func burst(at: Vector3, vel: Vector3, turn: Basis) -> void:
 	g.colors = PackedColorArray([Color(1, 1, 0.97, 0.9), Color(1, 1, 1, 0)])
 	p.color_ramp = g
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	p.position = at
 	add_child(p)
-	p.emitting = true
-	p.finished.connect(p.queue_free)
+
+## Alle Sorten und die Wolke einmal unter der Straße zeichnen (siehe Truck.warm)
+func warm_up(at: Vector3) -> void:
+	for kind in 5:
+		throw_out(kind, Transform3D(Basis(), at), Vector3.ZERO)
+		items[-1][4] = 13.5
+	_puff(at)
+	_show()
 
 func clear() -> void:
-	for it in items:
-		it[0].queue_free()
 	items.clear()
+	_show()
+
+func _show() -> void:
+	var n := [0, 0, 0, 0, 0]
+	for it: Array in items:
+		var xf: Transform3D = it[0]
+		_heaps[it[7]].set_instance_transform(n[it[7]], xf if it[8] == 1.0 else Transform3D(xf.basis.scaled(Vector3.ONE * it[8]), xf.origin))
+		n[it[7]] += 1
+	for k in 5:
+		if _heaps[k].visible_instance_count != n[k]:
+			_heaps[k].visible_instance_count = n[k]
 
 func _process(dt: float) -> void:
-	if track == null:
+	if track == null or items.is_empty():
 		return
 	dt = minf(dt, 0.05)
+	var moved := false
 	for k in range(items.size() - 1, -1, -1):
 		var it: Array = items[k]
-		var n: MeshInstance3D = it[0]
 		it[4] += dt
 		if it[4] > 14.0:
-			n.queue_free()
 			items.remove_at(k)
+			moved = true
 			continue
 		if it[4] > 13.0:
-			n.scale = Vector3.ONE * maxf(14.0 - it[4], 0.01)
+			it[8] = maxf(14.0 - it[4], 0.01)
+			moved = true
 		if it[1] == Vector3.ZERO:
 			continue
+		moved = true
 		it[1].y -= 13.0 * dt
-		n.position += it[1] * dt
-		n.rotate(it[2], it[3] * dt)
-		var g: float = track.height(Vector2(n.position.x, n.position.z)) + it[6]
-		if n.position.y < g:
-			n.position.y = g
+		var n: Transform3D = it[0]
+		n.origin += it[1] * dt
+		n.basis = n.basis.rotated(it[2], it[3] * dt)
+		var g: float = track.height(Vector2(n.origin.x, n.origin.z)) + it[6]
+		if n.origin.y < g:
+			n.origin.y = g
 			if it[5]:   # Flüssiges platscht zur Pfütze
 				n.basis = Basis(Vector3.UP, randf() * TAU).scaled(Vector3(2.6, 0.18, 2.2))
 				it[1] = Vector3.ZERO
@@ -123,3 +161,6 @@ func _process(dt: float) -> void:
 			else:
 				it[1] = Vector3(it[1].x * 0.62, absf(it[1].y) * 0.45, it[1].z * 0.62)
 				it[3] *= 0.6
+		it[0] = n
+	if moved:
+		_show()

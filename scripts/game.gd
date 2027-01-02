@@ -42,8 +42,14 @@ var my_run := PackedFloat32Array()   # eigene Fahrt in Campaign.REKORD, aufgezei
 var best_run := PackedFloat32Array()
 var foe_t := 0.0          # seine Uhr: bleibt zurück, wenn ihn etwas aufhält
 var foe_rate := 1.0
-var foe_side := 0.0       # vom Stoß zur Seite versetzt, in m
-var foe_side_v := 0.0
+var foe_free := false     # fährt selbst statt nach Aufzeichnung
+var foe_line := 0.0       # Spur neben seiner Linie, in m
+var _foe_pass := 0.0      # Seite, auf der er überholt
+var foe_give := 0.0       # s, so lange gibt er nach einem Rempler nach
+var foe_off := Vector2.ZERO
+var foe_turn := Vector2.ZERO
+var _mirror := TruckSim.new()
+const FOE_NEAR := 60.0
 var foe_jam := 0.0
 var foe_late := 0.0      # Rückstand auf seine Aufzeichnung bei meiner Zieldurchfahrt
 var _foe_clear := false
@@ -560,13 +566,18 @@ func _make_foe() -> void:
 	add_child(foe)
 	foe.setup(track, Campaign.stage(stage).truck, Catalog.PAINTS[paint_i] if mine else Color("2c2f36"), true)
 	foe.ghost = mine
+	foe.cargo = cargo
 	foe_t = 0.0
 	foe_rate = 1.0
-	foe_side = 0.0
-	foe_side_v = 0.0
+	foe_free = false
+	_foe_pass = 0.0
+	foe_off = Vector2.ZERO
+	foe_turn = Vector2.ZERO
 	foe_jam = 0.0
 	_foe_clear = false
-	_play_foe()
+	foe.sim.manual = true
+	_mirror.configure(Catalog.TRUCKS[me.kind])
+	_replay_foe(0.0)
 
 ## Meine beste Fahrt: Datei mit Zeit, dann Aufzeichnung
 const RUN_FILE := "user://rekord.bin"
@@ -595,61 +606,147 @@ func _keep_run() -> void:
 			f.store_buffer((PackedFloat32Array([my_time]) + best_run).to_byte_array())
 
 ## Aufzeichnung: 10 Werte pro Sekunde mal [x, z, a1, a2, Tempo, Lenkung]
-func _play_foe() -> void:
-	var n := foe_data.size() / 6
-	var k := clampf(foe_t * 10.0, 0.0, n - 1.001)
+func _foe_at(t: float) -> PackedFloat32Array:
+	var k := clampf(t * 10.0, 0.0, foe_data.size() / 6 - 1.001)
 	var i := int(k)
 	var w := k - i
 	var a := foe_data.slice(i * 6, i * 6 + 12)
 	if Vector2(a[0], a[1]).distance_to(Vector2(a[6], a[7])) > 8.0:   # zurückgesetzt: springen statt gleiten
 		w = 0.0
-	var sm := foe.sim
-	sm.p1 = Vector2(a[0], a[1]).lerp(Vector2(a[6], a[7]), w)
-	sm.a1 = lerp_angle(a[2], a[8], w)
-	sm.a2 = lerp_angle(a[3], a[9], w)
-	sm.speed = lerpf(a[4], a[10], w) * foe_rate if state == S.RACE else 0.0
-	sm.steer = lerpf(a[5], a[11], w)
-	var f1 := Vector2.from_angle(sm.a1)
-	var f2 := Vector2.from_angle(sm.a2)
-	var side := Vector2(-f1.y, f1.x)
-	sm.p1 += side * foe_side
-	sm.p2 = sm.trailer_pos()
-	# Bewegung für Stöße aus der Aufzeichnung ableiten
-	sm.w1 = angle_difference(a[2], a[8]) * 10.0 * foe_rate
-	sm.w2 = angle_difference(a[3], a[9]) * 10.0 * foe_rate
-	sm.v1 = f1 * sm.speed + side * foe_side_v
-	sm.v2 = sm.v1 - side * sm.w1 * sm.hitch - Vector2(-f2.y, f2.x) * sm.w2 * sm.pin
+	return PackedFloat32Array([lerpf(a[0], a[6], w), lerpf(a[1], a[7], w), lerp_angle(a[2], a[8], w), lerp_angle(a[3], a[9], w), lerpf(a[4], a[10], w), lerpf(a[5], a[11], w),
+		angle_difference(a[2], a[8]) * 10.0, angle_difference(a[3], a[9]) * 10.0])
 
-## Brenner folgt seiner Aufzeichnung, ist aber fest: Stöße schieben ihn zur Seite und bremsen ihn,
-## danach findet er auf seine Linie zurück. Zu zweit bleibt er durchscheinend, sonst stünde er auf
-## jedem Gerät woanders.
-func _bump_foe(dt: float) -> void:
+## Ist Brenner weit weg, im Ziel oder nur ein Geist, läuft die Aufzeichnung. Kommt er in meine Nähe,
+## fährt er selbst: dieselbe Physik wie bei mir, er lenkt, bremst, überholt und lässt sich wegdrücken.
+## Zu zweit bleibt er ein Geist, sonst stünde er auf jedem Gerät woanders.
+func _step_foe(dt: float) -> void:
 	var sm := foe.sim
 	var may := state == S.RACE and not foe.ghost and not net.active and foe_t * 10.0 < foe_data.size() / 6 - 2.0
+	var away := sm.p1.distance_to(me.sim.p1)
 	if not _clear:   # nach „Auf die Strecke“ erst wieder fest, wenn beide frei stehen
 		_foe_clear = false
 		_clear = true
-	if may and not _foe_clear and foe_jam <= 0.0 and sm.gap_to(me.sim) > 0.3:
+	if may and not _foe_clear and foe_jam <= 0.0 and (away > 30.0 or sm.gap_to(me.sim) > 0.3):
 		_foe_clear = true
 	foe.solid = may and _foe_clear
-	if foe.solid:
-		var was := me.sim.v1 * TruckSim.M1 + me.sim.v2 * me.sim.m2
-		me.sim.collide_truck(sm)
-		var push := (was - me.sim.v1 * TruckSim.M1 - me.sim.v2 * me.sim.m2) / (TruckSim.M1 + sm.m2)
-		var f := Vector2.from_angle(sm.a1)
-		if push != Vector2.ZERO:
-			foe_side_v = clampf(foe_side_v + push.dot(Vector2(-f.y, f.x)), -4.0, 4.0)
-			var full := maxf(sm.speed / maxf(foe_rate, 0.05), 4.0)   # Tempo laut Aufzeichnung
-			foe_rate = clampf(foe_rate + push.dot(f) / full, 0.0, 1.15)
+	if not foe.solid:
+		foe_free = false
+	elif away < FOE_NEAR:
+		foe_free = true
+	elif foe_free and away > FOE_NEAR + 15.0:
+		var q := _foe_at(foe_t)   # erst zurück auf die Schiene, wenn er wieder auf seiner Linie fährt
+		foe_free = sm.p1.distance_to(Vector2(q[0], q[1])) > 0.8 or absf(angle_difference(q[2], sm.a1)) > 0.08
+	if foe_free:
+		_drive_foe(dt)
+	else:
+		_replay_foe(dt)
 	# Steht jemand quer vor ihm, fährt er nach 3 s durchscheinend weiter
-	foe_jam = foe_jam + dt if foe_rate < 0.25 else maxf(foe_jam - dt, 0.0)
+	foe_jam = minf(foe_jam + dt, 3.5) if foe_free and absf(sm.speed) < 1.5 and foe_t > 1.5 else maxf(foe_jam - dt, 0.0)
 	if foe_jam > 3.0:
 		_foe_clear = false
-	foe_side_v += (-foe_side * 2.0 - foe_side_v * 2.5) * dt
-	foe_side = clampf(foe_side + foe_side_v * dt, -2.5, 2.5)
-	foe_rate = move_toward(foe_rate, 1.0, dt * 0.35)
-	if state == S.RACE or state == S.DONE:
-		foe_t += dt * foe_rate
+		foe_rate = 0.3
+
+func _replay_foe(dt: float) -> void:
+	var sm := foe.sim
+	foe_rate = move_toward(foe_rate, 1.0, dt * 0.5)
+	foe_t += dt * foe_rate
+	# Was vom eigenen Fahren übrig ist, klingt ab
+	foe_off *= exp(-dt * 1.5)
+	foe_turn *= exp(-dt * 1.5)
+	var q := _foe_at(foe_t)
+	sm.p1 = Vector2(q[0], q[1]) + foe_off
+	sm.a1 = q[2] + foe_turn.x
+	sm.a2 = q[3] + foe_turn.y
+	sm.p2 = sm.trailer_pos()
+	sm.speed = q[4] * foe_rate if foe_t * 10.0 < foe_data.size() / 6 - 1.0 else 0.0
+	sm.steer = q[5]
+	sm.w1 = q[6] * foe_rate
+	sm.w2 = q[7] * foe_rate
+	var f1 := Vector2.from_angle(sm.a1)
+	var f2 := Vector2.from_angle(sm.a2)
+	sm.v1 = f1 * sm.speed
+	sm.v2 = sm.v1 - Vector2(-f1.y, f1.x) * sm.w1 * sm.hitch - Vector2(-f2.y, f2.x) * sm.w2 * sm.pin
+	foe_line = 0.0
+	foe_give = 0.0
+
+func _drive_foe(dt: float) -> void:
+	var sm := foe.sim
+	var q := _foe_at(foe_t)
+	# Seine Uhr läuft mit der Strecke, die er wirklich geschafft hat
+	var f := Vector2.from_angle(q[2])
+	var off := sm.p1 - Vector2(q[0], q[1])
+	foe_t += clampf(off.dot(f) / maxf(q[4], 4.0), -0.1, 0.1)
+	var side := off.dot(Vector2(-f.y, f.x))
+	# Lenken: Punkt voraus auf seiner Linie
+	var look := 7.0 + maxf(sm.speed, 0.0) * 0.75
+	var i := int(foe_t * 10.0) + 2
+	var last := foe_data.size() / 6 - 1
+	while i < last and Vector2(foe_data[i * 6], foe_data[i * 6 + 1]).distance_squared_to(sm.p1) < look * look:
+		i += 1
+	i = mini(i, last)
+	var aim := Vector2(foe_data[i * 6], foe_data[i * 6 + 1])
+	var g := Vector2.from_angle(foe_data[i * 6 + 2])
+	var n := Vector2(-g.y, g.x)
+	var lane := (aim - track.point_at(track.locate(aim).x)).dot(n)
+	var want_v := _foe_at(foe_t + 0.3)[4]
+	if t_race - foe_t > 0.5:
+		want_v = want_v * 1.03 + 0.3   # holt Verlorenes langsam auf
+	elif t_race - foe_t < -0.3:
+		want_v *= 0.97
+	# Ich fahre langsamer vor ihm: auf der freien Seite vorbei, sonst Abstand halten
+	var to_me := me.sim.p1 - sm.p1
+	var h := Vector2.from_angle(sm.a1)
+	var ahead := to_me.dot(h)
+	var beside := absf(to_me.dot(Vector2(-h.y, h.x)))
+	var goal := 0.0
+	if ahead < -14.0 or ahead > FOE_NEAR + 15.0:
+		_foe_pass = 0.0
+	elif ahead > -14.0 and ahead <= 2.0 and _foe_pass != 0.0:
+		goal = foe_line   # noch nicht vorbei: Spur halten
+	if ahead > 2.0 and me.sim.speed < want_v - 1.0:
+		var loc := track.locate(me.sim.p1)
+		if loc.x >= 0.0:
+			var d := track.dir_at(loc.x)
+			var mine := (me.sim.p1 - track.point_at(loc.x)).dot(Vector2(-d.y, d.x))
+			if absf(mine) > 1.0 or _foe_pass == 0.0:   # einmal entschieden, bleibt er bei der Seite
+				_foe_pass = -signf(mine) if absf(mine) > 0.1 else 1.0
+			goal = clampf(mine + _foe_pass * 3.7, -3.9, 3.9) - lane
+		var tail := me.sim.hitch + me.sim.pin + me.sim.axle   # mein Heck hinter meiner Zugmaschine
+		if beside < 3.1 and ahead > tail:
+			var free := maxf(ahead - tail - sm.front - 5.0, 0.0)
+			var v := maxf(me.sim.speed, 0.0)
+			want_v = minf(want_v, sqrt(v * v + 2.0 * 4.0 * track.grip * free) + 0.3)
+	# Nach einem Rempler gibt er erst nach, dann sucht er seine Linie wieder
+	foe_give = maxf(foe_give - dt, 0.0)
+	if foe_give <= 0.0:
+		foe_line = move_toward(foe_line, goal, dt * 2.2)
+	foe_line = clampf(foe_line, -3.9 - lane, 3.9 - lane)
+	var to := aim + n * foe_line - sm.p1
+	var turn := atan(2.0 * 3.8 * sin(angle_difference(sm.a1, to.angle())) / to.length()) * 1.5 * (sm.front + sm.rear) / 3.8
+	var over := sm.speed - want_v
+	if sm.speed > TruckSim.TOPS[sm.gear - 1] * 0.97:
+		sm.shift(1)
+	elif sm.gear > 1 and sm.speed < TruckSim.TOPS[sm.gear - 2] * 0.9:
+		sm.shift(-1)
+	_mirror.copy_body(me.sim)
+	sm.hit = 0.0
+	sm.step(dt, clampf(0.5 - over * 2.0, 0.0, 1.0), clampf(over * 0.5 - 0.3, 0.0, 1.0), clampf(turn / sm.max_steer(), -1.0, 1.0))
+	foe.settle(dt)
+	track.hit_posts(sm.p1 + h * sm.front, 1.7)
+	# Beide Seiten desselben Stoßes: erst mein LKW, dann Brenner gegen mein altes Ich
+	me.sim.collide_truck(sm)
+	var was := sm.v1 + sm.v2
+	sm.collide_truck(_mirror)
+	me.feel_bump()
+	foe.feel_bump()
+	var push := sm.v1 + sm.v2 - was
+	var shove := push.dot(Vector2(-f.y, f.x))
+	if absf(shove) > 0.01 and absf(shove) > absf(push.dot(f)) * 0.5:
+		foe_give = 0.9
+		foe_line = side + signf(shove) * 0.8
+	foe_off = sm.p1 - Vector2(q[0], q[1])
+	foe_off -= f * foe_off.dot(f)
+	foe_turn = Vector2(angle_difference(q[2], sm.a1), angle_difference(q[3], sm.a2))
 
 func _shift(d: int) -> void:
 	if manual and state == S.RACE and not paused:
@@ -868,6 +965,11 @@ func _begin(st := -1) -> void:
 	hud.best_l.text = Campaign.goal_name(stage) if stage >= 0 else ("Bestzeit " + Hud.fmt(best) if best > 0.0 else "")
 	if stage >= 0 and Campaign.stage(stage).goal in ["duell", "selbst"]:
 		_make_foe()
+	for t: Truck in [foe, rival]:
+		if t:
+			t.warm = 8
+	var front := me.sim.p1 + track.dir_at(START_S) * 8.0
+	cargo.warm_up(Vector3(front.x, track.height(front) - 6.0, front.y))
 	hud.show_panel("")
 
 func _pause() -> void:
@@ -996,8 +1098,7 @@ func _physics_process(dt: float) -> void:
 	if foe and state in [S.RACE, S.DONE]:
 		if state == S.DONE:
 			foe_rate = 1.0   # Brenner fährt noch zu Ende
-		_bump_foe(dt)
-		_play_foe()
+		_step_foe(dt)
 	_shake = maxf(_shake * 0.88, minf(me.sim.hit * 0.09, 0.8))
 	if net.active and _sent_state != state:
 		_sent_state = state
@@ -1027,6 +1128,9 @@ func _bump_trucks() -> void:
 	rival.solid = may and _clear
 	if rival.solid:
 		me.sim.collide_truck(rival.sim)
+		if me.sim.bump >= Truck.BUMP_MIN:
+			rival.rammed = 1.5
+		me.feel_bump()   # er merkt denselben Stoß auf seinem Gerät
 
 func _track_progress(dt: float, thr: float) -> void:
 	var loc := track.locate(me.sim.p1)
