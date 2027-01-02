@@ -72,6 +72,10 @@ func run() -> void:
 	# Nur der Gastgeber hat einen Namen
 	var anrede := "Mitfahrer: " if host else "Förster F.: "
 	check("Name in der Lobby", await until(func(): return g.hud.lobby_l.text.begins_with(anrede), 4), g.hud.lobby_l.text.get_slice("\n", 0))
+	check("Etappenzahl kommt an", await until(func(): return g.net.stages.theirs == Campaign.count(), 4), str(g.net.stages.theirs))
+	if host:   # ältere Version: kennt die Zusatzetappe nicht
+		g.net.stages.theirs = Etappenzahl.OLD; g._brief(15)
+		check("Neue Etappe nicht mit alter Version", "neueste Version" in g.hud.camp_info.text and g.next_stage != 15)
 	# 1. drei Runden hintereinander, mal startet der eine, mal der andere
 	for r in 3:
 		await wait(0.8)
