@@ -1,5 +1,5 @@
 name: Release
-# Neue Versionsnummer auf main (tools/version.sh per PR) → signierte APK und Windows-Version als Release.
+# Neue Versionsnummer auf main (tools/version.sh per PR) → signierte APK, Windows- und Webversion als Release.
 # Gibt es die Version schon als Release, passiert nichts. Bei PRs an den Build-Dateien läuft ein
 # Probebau mit Wegwerfschlüssel, ohne Release.
 on:
@@ -91,6 +91,7 @@ jobs:
           files: |
             ${{ runner.temp }}/release/Holzlaster-Rallye.apk
             ${{ runner.temp }}/release/Holzlaster-Rallye-Windows.zip
+            ${{ runner.temp }}/release/Holzlaster-Rallye-Web.zip
             ${{ runner.temp }}/release/holzlaster-server
       - name: Schlüssel entfernen
         if: always()

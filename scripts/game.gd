@@ -67,6 +67,7 @@ var _last_count := 9
 var _args := {}
 var _shake := 0.0
 var haptik := Haptik.new()
+var _web_hidden: JavaScriptObject   # Referenz halten, sonst verfällt der Rückruf
 
 func _ready() -> void:
 	_setup_pad()
@@ -239,6 +240,11 @@ func _ready() -> void:
 			_show_result()
 		else:
 			hud.note("Dein Gegner ist im Ziel: " + Hud.fmt(t), 6.0))
+	if hud.web:   # Tab gewechselt oder Handy gesperrt: Der Browser hält das Bild an
+		_web_hidden = JavaScriptBridge.create_callback(func(_a: Array) -> void:
+			if state in [S.COUNT, S.RACE] and not paused and not net.active:
+				_pause())
+		JavaScriptBridge.get_interface("document").addEventListener("visibilitychange", _web_hidden)
 	_menu()
 	if _args.has("--solo"):
 		_begin()
@@ -1096,7 +1102,7 @@ func _notification(what: int) -> void:
 			_to_lobby()
 		elif state != S.MENU:
 			_menu()
-		else:
+		elif not hud.web:   # im Browser bliebe nur ein totes Bild zurück
 			get_tree().quit()
 	elif what == NOTIFICATION_APPLICATION_PAUSED and state in [S.COUNT, S.RACE] and not net.active:
 		_pause()

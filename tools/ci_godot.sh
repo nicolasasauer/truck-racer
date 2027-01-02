@@ -16,6 +16,7 @@ echo "GODOT=$DIR/godot" >> "${GITHUB_ENV:-/dev/stdout}"
 SUMMEN="0e876f4825096d6004e79b9003736f85a7ed0bd1a8bb8336db4fdce872247b51  $DIR/vorlagen/android_release.apk
 76269a403bb832599edeee4432a5b7a7e88c018eb5c9c798dfd8289359b0ec07  $DIR/vorlagen/windows_release_x86_64.exe
 8f04c65f97c4c91c3ec09a47e1472249a8650ca1e10dcc5a70a9ed1bc980c043  $DIR/vorlagen/windows_release_x86_64_console.exe
+b7b7d7da29fc6cc2f4934fdd26cc571a40e7af57f716ea3eb7e18da720dae28a  $DIR/vorlagen/web_nothreads_release.zip
 233b4ce93ffa3c6bc967b45dcfcdf2d29c7d65878d0af6d2fc7c95661d585013  $DIR/vorlagen/version.txt"
 if ! sha256sum -c --status <<<"$SUMMEN" 2>/dev/null; then
 	echo "Lade Exportvorlagen (einmalig, gut 1 GB)"
@@ -23,7 +24,7 @@ if ! sha256sum -c --status <<<"$SUMMEN" 2>/dev/null; then
 	python3 - "$TMP/v.zip" "$DIR/vorlagen" <<'P'
 import shutil, sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
-for n in ("android_release.apk", "windows_release_x86_64.exe", "windows_release_x86_64_console.exe", "version.txt"):
+for n in ("android_release.apk", "windows_release_x86_64.exe", "windows_release_x86_64_console.exe", "web_nothreads_release.zip", "version.txt"):
     with z.open("templates/" + n) as a, open(sys.argv[2] + "/" + n, "wb") as b: shutil.copyfileobj(a, b)
 P
 	sha256sum -c <<<"$SUMMEN"
