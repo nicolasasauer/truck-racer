@@ -26,6 +26,8 @@ var solids := {}                  # Vector2i (8-m-Zelle) -> Array[Vector3(x, z, 
 var posts: MultiMesh
 var post_pos := PackedVector2Array()
 var post_down := PackedByteArray()
+var puddles: Array[Transform2D] = []   # Ellipsen: Achsen = halbe Länge und Breite
+var _water: MeshInstance3D
 var _noise := FastNoiseLite.new()
 var _forest := FastNoiseLite.new()
 var _rng := RandomNumberGenerator.new()
@@ -114,6 +116,66 @@ func reset_posts() -> void:
 	for k in post_pos.size():
 		post_down[k] = 0
 		posts.set_instance_transform(k, _post_xf(k))
+
+## Pfützen gibt es nur bei Regen. Sie sind reine Optik, der Halt ändert sich nicht.
+func show_puddles(on: bool, sky: Color) -> void:
+	on = on and map.theme != "winter"
+	if on and _water == null:
+		_build_puddles()
+	if _water:
+		_water.visible = on
+		_water.material_override.set_shader_parameter("sky", sky)
+
+func in_puddle(p: Vector2) -> bool:
+	if _water == null or not _water.visible:
+		return false
+	for t in puddles:
+		if t.origin.distance_squared_to(p) < 36.0 and (t.affine_inverse() * p).length_squared() < 1.2:
+			return true
+	return false
+
+func _build_puddles() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = map.seed * 7
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var s := 25.0
+	while s < length - 10.0:
+		var d := dir_at(s)
+		var q := Vector2(-d.y, d.x)
+		# meist in einer Fahrspur, manchmal zwei nebeneinander
+		for side: float in ([-1.0, 1.0] if rng.randf() < 0.3 else [[-1.0, 1.0][rng.randi() % 2]]):
+			var c := point_at(s + rng.randf_range(-2.0, 2.0)) + q * side * rng.randf_range(1.2, 2.8)
+			var t := Transform2D(d * rng.randf_range(2.0, 5.0), q * rng.randf_range(0.9, 1.7), c)
+			puddles.append(t)
+			_puddle(st, t, rng)
+		s += rng.randf_range(10.0, 32.0)
+	_water = MeshInstance3D.new()
+	_water.mesh = st.commit()
+	_water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/puddle.gdshader")
+	_water.material_override = mat
+	add_child(_water)
+
+## Unregelmäßiger Fleck, in Ringen ans Gelände gelegt. uv.x: 0 Mitte bis 1 Rand, uv2: Lage in der Ellipse
+func _puddle(st: SurfaceTool, t: Transform2D, rng: RandomNumberGenerator) -> void:
+	const N := 18
+	const RINGS := 5
+	var phase := rng.randf() * TAU
+	var r := PackedFloat32Array()
+	for i in N:
+		r.append(0.95 + 0.13 * sin(TAU * i / N * 3.0 + phase) + rng.randf_range(-0.05, 0.05))
+	var at := func(ring: int, i: int) -> void:
+		var k := float(ring) / RINGS
+		var p := Vector2.from_angle(TAU * i / N) * r[i % N] * k
+		st.set_uv(Vector2(k, 0))
+		st.set_uv2(p)
+		st.add_vertex(_v3(t * p, 0.05))
+	for ring in RINGS:
+		for i in N:
+			for v: Array in [[ring, i], [ring + 1, i], [ring + 1, i + 1], [ring, i], [ring + 1, i + 1], [ring, i + 1]]:
+				at.call(v[0], v[1])
 
 # --- Aufbau -----------------------------------------------------------------
 

@@ -33,6 +33,7 @@ var _wheels: Array[Node3D] = []
 var _mat: StandardMaterial3D
 var _lamp: StandardMaterial3D
 var _dust: Array[CPUParticles3D] = []
+var _splash: CPUParticles3D
 var _roll := 0.0
 var _roll_v := 0.0
 var _pitch := 0.0
@@ -168,6 +169,7 @@ func _build(paint: Color) -> void:
 	_lamp.emission_enabled = true
 	_mesh(_body2, lp.done(), _lamp)
 	_build_dust()
+	_build_splash()
 
 ## Rahmen, Kupplungsplatte, Kotflügel, Tanks: bei allen gleich
 func _chassis(lp: LowPoly, nose: float) -> void:
@@ -348,6 +350,30 @@ func _reefer(lp: LowPoly, paint: Color) -> void:
 	for s: float in [-1.0, 1.0]:
 		lp.box(Vector3(0.58 * s, 2.75, b + 0.02), Vector3(1.1, 2.4, 0.05), Color("dfe3e1"))
 		lp.box(Vector3(0.12 * s, 2.75, b + 0.06), Vector3(0.05, 2.3, 0.05), STEEL)
+
+## Wasser, das beim Durchfahren einer Pfütze zu beiden Seiten wegspritzt
+func _build_splash() -> void:
+	_splash = CPUParticles3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.16, 0.16, 0.34)
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = Color("dbe7ee")
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.material = dm
+	_splash.mesh = bm
+	_splash.emitting = false
+	_splash.amount = 160
+	_splash.lifetime = 0.6
+	_splash.local_coords = false
+	_splash.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_splash.emission_box_extents = Vector3(1.7, 0.05, 1.2)
+	_splash.direction = Vector3(0, 1, 0.3)
+	_splash.spread = 62.0
+	_splash.gravity = Vector3(0, -11, 0)
+	_splash.particle_flag_align_y = false
+	_splash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_splash.position = Vector3(0, 0.15, -sim.front)
+	tractor.add_child(_splash)
 
 func _build_dust() -> void:
 	for k in 2:
@@ -635,6 +661,11 @@ func _process(dt: float) -> void:
 	_spin = fposmod(_spin - sim.speed / 0.54 * dt, TAU)
 	for w in _wheels:
 		w.rotation.x = _spin
+	var wet := absf(sim.speed) > 3.0 and visible and track.in_puddle(sim.p1 + Vector2.from_angle(sim.a1) * sim.front)
+	_splash.emitting = wet
+	if wet:
+		_splash.initial_velocity_min = 1.5 + absf(sim.speed) * 0.1
+		_splash.initial_velocity_max = 2.5 + absf(sim.speed) * 0.28
 	for f in _front:
 		f.rotation.y = -sim.steer
 	_lamp.emission_energy_multiplier = 2.5 if sim.braking else 0.0

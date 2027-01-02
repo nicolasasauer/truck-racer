@@ -589,7 +589,7 @@ func show_qr(text: String) -> void:
 func show_brief(i: int, can_start: bool) -> void:
 	var s: Dictionary = Campaign.stage(i)
 	brief_t.text = s.title
-	brief_l.text = s.text + "\n\n%s%s · %s · %s" % [Catalog.MAPS[s.map].name, " rückwärts" if s.rev else "", {"klar": "klares Wetter", "nebel": "Nebel", "regen": "nass und rutschig", "nacht": "Nacht", "abend": "Abendsonne"}[s.sky], Catalog.TRUCKS[s.truck].name]
+	brief_l.text = s.text + "\n\n%s%s · %s · %s" % [Catalog.MAPS[s.map].name, " rückwärts" if s.rev else "", {"klar": "klares Wetter", "nebel": "Nebel", "regen": "eisig und rutschig" if Catalog.MAPS[s.map].theme == "winter" else "nass und rutschig", "nacht": "Nacht", "abend": "Abendsonne"}[s.sky], Catalog.TRUCKS[s.truck].name]
 	brief_goal.text = Campaign.goal_text(i)
 	brief_go.visible = can_start
 	brief_back_b.visible = can_start

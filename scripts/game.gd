@@ -38,6 +38,14 @@ var _clear := false        # beide LKWs waren seit Start/Zurücksetzen getrennt
 var lane_bias := 0.0      # Fahrspur des Autopiloten (Aufnahme von Brenner)
 var foe: Truck             # Brenner im Duell, fährt eine Aufzeichnung ab
 var foe_data := PackedFloat32Array()
+var foe_t := 0.0          # seine Uhr: bleibt zurück, wenn ihn etwas aufhält
+var foe_rate := 1.0
+var foe_side := 0.0       # vom Stoß zur Seite versetzt, in m
+var foe_side_v := 0.0
+var foe_jam := 0.0
+var foe_late := 0.0      # Rückstand auf seine Aufzeichnung bei meiner Zieldurchfahrt
+var _foe_clear := false
+var _camp_page := -1      # zuletzt geöffnete Kampagnenseite
 var lamp := SpotLight3D.new()
 var scanner := Scanner.new()
 var rain := CPUParticles3D.new()
@@ -379,6 +387,7 @@ func _sky(kind: String) -> void:
 			sun.light_color = Color("ff9d5c")
 			env.ambient_light_color = Color("9a90b8")
 	rain.visible = rain.emitting
+	track.show_puddles(kind == "regen", sky)
 	track.dust = Color(m.dust).darkened(0.72 if kind == "nacht" else (0.25 if kind in ["regen", "abend"] else 0.0))
 	for t: Truck in [me, rival]:
 		if t:
@@ -444,7 +453,7 @@ func _campaign() -> void:
 			break
 		if hud.unlocked(i):
 			c = i
-	hud.show_campaign(c, stars)
+	hud.show_campaign(_camp_page if _camp_page >= 0 else c, stars)
 
 func _brief(i: int) -> void:
 	i = clampi(i, 0, Campaign.count() - 1)
@@ -452,6 +461,7 @@ func _brief(i: int) -> void:
 		hud.camp_info.text = "%s braucht dafür die neueste Version." % _foe("Dein Mitfahrer")
 		return
 	next_stage = i
+	_camp_page = hud.chap
 	state = S.LOBBY if net.active else S.MENU
 	if net.is_host():
 		net.send_brief(i)
@@ -540,12 +550,18 @@ func _make_foe() -> void:
 	foe = Truck.new()
 	add_child(foe)
 	foe.setup(track, Campaign.stage(stage).truck, Color("2c2f36"), true)
+	foe_t = 0.0
+	foe_rate = 1.0
+	foe_side = 0.0
+	foe_side_v = 0.0
+	foe_jam = 0.0
+	_foe_clear = false
 	_play_foe()
 
 ## Aufzeichnung: 10 Werte pro Sekunde mal [x, z, a1, a2, Tempo, Lenkung]
 func _play_foe() -> void:
 	var n := foe_data.size() / 6
-	var k := clampf(t_race * 10.0, 0.0, n - 1.001)
+	var k := clampf(foe_t * 10.0, 0.0, n - 1.001)
 	var i := int(k)
 	var w := k - i
 	var a := foe_data.slice(i * 6, i * 6 + 12)
@@ -553,9 +569,49 @@ func _play_foe() -> void:
 	sm.p1 = Vector2(a[0], a[1]).lerp(Vector2(a[6], a[7]), w)
 	sm.a1 = lerp_angle(a[2], a[8], w)
 	sm.a2 = lerp_angle(a[3], a[9], w)
-	sm.speed = lerpf(a[4], a[10], w) if state == S.RACE else 0.0
+	sm.speed = lerpf(a[4], a[10], w) * foe_rate if state == S.RACE else 0.0
 	sm.steer = lerpf(a[5], a[11], w)
+	var f1 := Vector2.from_angle(sm.a1)
+	var f2 := Vector2.from_angle(sm.a2)
+	var side := Vector2(-f1.y, f1.x)
+	sm.p1 += side * foe_side
 	sm.p2 = sm.trailer_pos()
+	# Bewegung für Stöße aus der Aufzeichnung ableiten
+	sm.w1 = angle_difference(a[2], a[8]) * 10.0 * foe_rate
+	sm.w2 = angle_difference(a[3], a[9]) * 10.0 * foe_rate
+	sm.v1 = f1 * sm.speed + side * foe_side_v
+	sm.v2 = sm.v1 - side * sm.w1 * sm.hitch - Vector2(-f2.y, f2.x) * sm.w2 * sm.pin
+
+## Brenner folgt seiner Aufzeichnung, ist aber fest: Stöße schieben ihn zur Seite und bremsen ihn,
+## danach findet er auf seine Linie zurück. Zu zweit bleibt er durchscheinend, sonst stünde er auf
+## jedem Gerät woanders.
+func _bump_foe(dt: float) -> void:
+	var sm := foe.sim
+	var may := state == S.RACE and not net.active and foe_t * 10.0 < foe_data.size() / 6 - 2.0
+	if not _clear:   # nach „Auf die Strecke“ erst wieder fest, wenn beide frei stehen
+		_foe_clear = false
+		_clear = true
+	if may and not _foe_clear and foe_jam <= 0.0 and sm.gap_to(me.sim) > 0.3:
+		_foe_clear = true
+	foe.solid = may and _foe_clear
+	if foe.solid:
+		var was := me.sim.v1 * TruckSim.M1 + me.sim.v2 * me.sim.m2
+		me.sim.collide_truck(sm)
+		var push := (was - me.sim.v1 * TruckSim.M1 - me.sim.v2 * me.sim.m2) / (TruckSim.M1 + sm.m2)
+		var f := Vector2.from_angle(sm.a1)
+		if push != Vector2.ZERO:
+			foe_side_v = clampf(foe_side_v + push.dot(Vector2(-f.y, f.x)), -4.0, 4.0)
+			var full := maxf(sm.speed / maxf(foe_rate, 0.05), 4.0)   # Tempo laut Aufzeichnung
+			foe_rate = clampf(foe_rate + push.dot(f) / full, 0.0, 1.15)
+	# Steht jemand quer vor ihm, fährt er nach 3 s durchscheinend weiter
+	foe_jam = foe_jam + dt if foe_rate < 0.25 else maxf(foe_jam - dt, 0.0)
+	if foe_jam > 3.0:
+		_foe_clear = false
+	foe_side_v += (-foe_side * 2.0 - foe_side_v * 2.5) * dt
+	foe_side = clampf(foe_side + foe_side_v * dt, -2.5, 2.5)
+	foe_rate = move_toward(foe_rate, 1.0, dt * 0.35)
+	if state == S.RACE or state == S.DONE:
+		foe_t += dt * foe_rate
 
 func _shift(d: int) -> void:
 	if manual and state == S.RACE and not paused:
@@ -897,7 +953,8 @@ func _physics_process(dt: float) -> void:
 		_track_progress(dt, thr)
 	if foe and state in [S.RACE, S.DONE]:
 		if state == S.DONE:
-			t_race += dt   # Brenner fährt noch zu Ende
+			foe_rate = 1.0   # Brenner fährt noch zu Ende
+		_bump_foe(dt)
 		_play_foe()
 	_shake = maxf(_shake * 0.88, minf(me.sim.hit * 0.09, 0.8))
 	if net.active and _sent_state != state:
@@ -955,6 +1012,7 @@ func _finish() -> void:
 	state = S.DONE
 	end_load = me.load_percent()
 	end_fine = _cargo_fine()
+	foe_late = maxf(t_race - foe_t, 0.0) if foe else 0.0
 	my_time = t_race + penalty + end_fine
 	var record := stage < 0 and (best <= 0.0 or my_time < best)
 	if _args.has("--bot"):
@@ -995,7 +1053,7 @@ func _show_result() -> void:
 			else:
 				t += "\n%s ist noch unterwegs …" % _foe("Dein Mitfahrer")
 		if both:
-			var n := Campaign.stars(stage, tm, cg, dr)
+			var n := Campaign.stars(stage, tm, cg, dr, foe_late)
 			hud.res_star_n = n
 			hud.res_t.text = ["", "Angekommen", "Stark gefahren!", "Perfekt!"][n]
 			if n > stars[stage]:

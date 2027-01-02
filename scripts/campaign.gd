@@ -64,11 +64,12 @@ static func stage(i: int) -> Dictionary:
 static func _t(i: int) -> Array:
 	return targets.get(str(i), [150.0, 170.0, 200.0])
 
-static func stars(i: int, time: float, cargo: float, drift: float) -> int:
+## late = so viel später kommt Brenner an, weil er angerempelt oder aufgehalten wurde
+static func stars(i: int, time: float, cargo: float, drift: float, late := 0.0) -> int:
 	var t := _t(i)
 	match stage(i).goal:
 		"zeit", "duell":
-			return 3 if time <= t[0] else (2 if time <= t[1] else 1)
+			return 3 if time <= t[0] else (2 if time <= t[1] + late else 1)
 		"ladung":
 			if time > t[2]:
 				return 1
