@@ -35,13 +35,18 @@ use std::time::{Duration, Instant};
 const KOPF: &str = "HLR1 ";
 const ZEICHEN: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // ohne I, O, 0, 1
 const RAEUME_MAX: usize = 500;
+const RAEUME_JE_IP: usize = 20;
+const FRAGER_MAX: usize = 50_000; // gemerkte Adressen, mit gefälschten Absendern sonst beliebig viele
 const PAKET_MAX: usize = 1400;
 const PAKETE_JE_SEKUNDE: u32 = 200;
 const FRAGEN_JE_MINUTE: u32 = 30; // je IP, bremst auch das Erraten von Codes
 const STILL: Duration = Duration::from_secs(60); // so lange überlebt ein Raum ohne Gastgeber
+const UNBESTAETIGT: Duration = Duration::from_secs(15); // und so lange einer, den nie ein Gastgeber übernommen hat
 const GAST_WEG: Duration = Duration::from_secs(5); // danach darf ein neuer Gast übernehmen
 
 struct Raum {
+    von: IpAddr,      // wer ihn angelegt hat, siehe netz()
+    bestaetigt: bool, // der Gastgeber kennt den Schlüssel, seine Adresse ist also nicht gefälscht
     schluessel: String,
     version: String, // nur gleiche Netzversionen passen zusammen
     gastgeber: Option<SocketAddr>,
@@ -92,6 +97,27 @@ pub struct Server {
     pub post: Vec<(u64, Raus)>, // wartet auf Zustellung durch web.rs
 }
 
+/// Fasst Adressen zusammen, die einem einzelnen Anschluss gehören: Bei IPv6 hat jeder ein ganzes /64.
+pub fn netz(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(a) => IpAddr::V6((u128::from(a) >> 64 << 64).into()),
+        v4 => v4,
+    }
+}
+
+/// Zähler für eine Adresse, mit begrenztem Gedächtnis
+fn frager(fragen: &mut HashMap<IpAddr, Zaehler>, ip: IpAddr, jetzt: Instant) -> &mut Zaehler {
+    let ip = netz(ip);
+    if fragen.len() >= FRAGER_MAX && !fragen.contains_key(&ip) {
+        // Gefälschte Absender kommen meist nur einmal vor. Zur Not lieber vergessen als niemanden mehr hereinlassen
+        fragen.retain(|_, z| z.n > 1);
+        if fragen.len() > FRAGER_MAX / 2 {
+            fragen.clear();
+        }
+    }
+    fragen.entry(ip).or_insert(Zaehler { seit: jetzt, n: 0 })
+}
+
 fn zufall(n: usize) -> String {
     let mut b = vec![0u8; n];
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("Zufallsquelle fehlt");
@@ -131,6 +157,7 @@ impl Server {
         if let ["GASTGEBER", code, schluessel, ..] = w[..] {
             let r = self.raeume.get_mut(code).filter(|r| r.schluessel == schluessel)?;
             r.gastgeber_da = jetzt;
+            r.bestaetigt = true;
             if r.gastgeber != Some(von) {
                 if let Some(alt) = r.gastgeber.replace(von) {
                     self.wo.remove(&alt);
@@ -149,12 +176,12 @@ impl Server {
             }
             return None;
         }
-        let z = self.fragen.entry(von.ip()).or_insert(Zaehler { seit: jetzt, n: 0 });
+        let z = frager(&mut self.fragen, von.ip(), jetzt);
         if !z.frei(jetzt, Duration::from_secs(60), FRAGEN_JE_MINUTE) {
             return None;
         }
         match w[..] {
-            ["NEU", ..] => self.anlegen(w.get(1).unwrap_or(&""), jetzt).map(|(c, k)| format!("RAUM {c} {k}")),
+            ["NEU", ..] => self.anlegen(w.get(1).unwrap_or(&""), von.ip(), jetzt).map(|(c, k)| format!("RAUM {c} {k}")),
             ["FRAGE", code, ..] => Some(match self.raeume.get(code) {
                 Some(r) if r.gastgeber.is_none() && r.web_gastgeber.is_none() => "FEHLT".into(),
                 Some(r) if w.get(2).unwrap_or(&"") != &r.version => "VERSION".into(),
@@ -180,14 +207,26 @@ impl Server {
         }
     }
 
-    fn anlegen(&mut self, version: &str, jetzt: Instant) -> Option<(String, String)> {
-        if self.raeume.len() >= RAEUME_MAX {
+    /// Schafft Platz für einen neuen Raum. Weichen muss nur, was nie ein Gastgeber übernommen hat:
+    /// Wer seinen Absender fälscht, bekommt den Schlüssel nicht und kann so keine Räume blockieren.
+    fn platz(&mut self, ip: IpAddr) -> bool {
+        let meine = self.raeume.values().filter(|r| r.von == ip).count() >= RAEUME_JE_IP && !ip.is_loopback();
+        if !meine && self.raeume.len() < RAEUME_MAX {
+            return true;
+        }
+        let alt = self.raeume.iter().filter(|(_, r)| !r.bestaetigt && (!meine || r.von == ip)).min_by_key(|(_, r)| r.gastgeber_da).map(|(c, _)| c.clone());
+        alt.inspect(|c| self.schliessen(c)).is_some()
+    }
+
+    fn anlegen(&mut self, version: &str, ip: IpAddr, jetzt: Instant) -> Option<(String, String)> {
+        let von = netz(ip);
+        if !self.platz(von) {
             return None;
         }
         let code = (0..20).map(|_| zufall(5)).find(|c| !self.raeume.contains_key(c))?;
         let schluessel = zufall(20);
         let version = version.chars().take(12).collect();
-        self.raeume.insert(code.clone(), Raum { schluessel: schluessel.clone(), version, gastgeber: None, gast: None, gastgeber_da: jetzt, gast_da: jetzt, web_gastgeber: None, web_gast: None });
+        self.raeume.insert(code.clone(), Raum { von, bestaetigt: false, schluessel: schluessel.clone(), version, gastgeber: None, gast: None, gastgeber_da: jetzt, gast_da: jetzt, web_gastgeber: None, web_gast: None });
         Some((code, schluessel))
     }
 
@@ -220,20 +259,23 @@ impl Server {
             return;
         }
         // Gezählt werden nur neue Räume und falsche Codes: Wer nach einem Abriss wiederkommt, darf oft fragen
-        let z = self.fragen.entry(ip).or_insert(Zaehler { seit: jetzt, n: 0 });
+        let z = frager(&mut self.fragen, ip, jetzt);
         if z.n >= FRAGEN_JE_MINUTE && jetzt.duration_since(z.seit) < Duration::from_secs(60) {
             return self.trennen(id);
         }
         let (code, antwort) = match w[..] {
             ["NEU", version] => {
                 z.frei(jetzt, Duration::from_secs(60), FRAGEN_JE_MINUTE);
-                let Some((c, k)) = self.anlegen(version, jetzt) else { return self.trennen(id) };
-                self.raeume.get_mut(&c).unwrap().web_gastgeber = Some(id);
+                let Some((c, k)) = self.anlegen(version, ip, jetzt) else { return self.trennen(id) };
+                let r = self.raeume.get_mut(&c).unwrap();
+                r.web_gastgeber = Some(id);
+                r.bestaetigt = true;
                 (Some(c.clone()), format!("RAUM {c} {k}"))
             }
             ["GASTGEBER", code, schluessel] => match self.raeume.get_mut(code).filter(|r| r.schluessel == schluessel) {
                 Some(r) => {
                     r.gastgeber_da = jetzt;
+                    r.bestaetigt = true;
                     let alte = [r.web_gastgeber.replace(id), r.web_gast.take()];
                     alte.into_iter().flatten().for_each(|a| self.trennen(a));
                     (Some(code.into()), "DA".into())
@@ -311,7 +353,7 @@ impl Server {
     }
 
     fn aufraeumen(&mut self, jetzt: Instant) {
-        let alt: Vec<String> = self.raeume.iter().filter(|(_, r)| jetzt.duration_since(r.gastgeber_da) >= STILL).map(|(c, _)| c.clone()).collect();
+        let alt: Vec<String> = self.raeume.iter().filter(|(_, r)| jetzt.duration_since(r.gastgeber_da) >= if r.bestaetigt { STILL } else { UNBESTAETIGT }).map(|(c, _)| c.clone()).collect();
         alt.iter().for_each(|c| self.schliessen(c));
         let raeume = &self.raeume;
         self.wo.retain(|a, (c, _)| raeume.get(c).is_some_and(|r| r.gastgeber == Some(*a) || r.gast == Some(*a)));
@@ -435,7 +477,44 @@ mod tests {
         assert!(s.paket(a(1), &[0; PAKET_MAX + 1], z).is_none());
         for i in 0..2000 { frage(&mut s, a(i + 300), "NEU", z); }
         assert_eq!(s.raeume.len(), RAEUME_MAX);
+        assert!(s.raeume.contains_key(&c), "ein echter Raum weicht nicht");
+        assert_ne!(raum(&mut s, z).0, c, "trotz Flut kommt ein neuer dazu");
+        s.aufraeumen(z + UNBESTAETIGT);
+        assert_eq!(s.raeume.len(), 2, "unbestätigte verschwinden schnell");
         for muell in [&b"HLR1 "[..], b"HLR1 GAST", b"HLR1 \xff\xfe", b""] { s.paket(a(8), muell, z); }
+    }
+
+    #[test]
+    fn grenzen_je_anschluss() {
+        let (mut s, z) = (Server::default(), Instant::now());
+        for i in 0..30 { s.web_text(i, "2001:db8::1".parse().unwrap(), "NEU 12", z); }
+        assert_eq!(s.raeume.len(), RAEUME_JE_IP);
+        assert_eq!(s.post.iter().filter(|p| p.1 == Raus::Schluss).count(), 30 - RAEUME_JE_IP);
+        // Dasselbe /64 ist derselbe Anschluss, das nächste nicht
+        s.web_text(50, "2001:db8::ffff:1".parse().unwrap(), "NEU 12", z);
+        assert_eq!(s.raeume.len(), RAEUME_JE_IP);
+        s.web_text(51, "2001:db8:0:1::1".parse().unwrap(), "NEU 12", z);
+        assert_eq!(s.raeume.len(), RAEUME_JE_IP + 1);
+        assert_eq!(netz("::ffff:1.2.3.4".parse().unwrap()), IpAddr::from([1, 2, 3, 4]));
+        // Lauter echte Räume weichen niemandem
+        for i in 0..2000u64 { s.web_text(i + 100, [10, 1, (i >> 8) as u8, i as u8].into(), "NEU 12", z); }
+        assert_eq!(s.raeume.len(), RAEUME_MAX);
+        assert!(frage(&mut s, a(1), "NEU 12", z).is_none());
+    }
+
+    #[test]
+    fn merkt_sich_nicht_beliebig_viele() {
+        let (mut s, z) = (Server::default(), Instant::now());
+        for _ in 0..FRAGEN_JE_MINUTE { frage(&mut s, a(7), "FRAGE ABCDE", z); }
+        for i in 0..FRAGER_MAX as u32 * 2 {
+            frager(&mut s.fragen, IpAddr::V4((0x0B00_0000 + i).into()), z).frei(z, STILL, 9);
+            assert!(s.fragen.len() <= FRAGER_MAX);
+        }
+        assert!(frage(&mut s, a(7), "FRAGE ABCDE", z).is_none(), "wer oft fragt, bleibt gebremst");
+        for i in 0..FRAGER_MAX as u32 * 2 {
+            frager(&mut s.fragen, IpAddr::V4((0x0C00_0000 + i).into()), z).n = 5;
+            assert!(s.fragen.len() <= FRAGER_MAX);
+        }
     }
 
     fn web(s: &mut Server, id: u64, t: &str, z: Instant) -> String {

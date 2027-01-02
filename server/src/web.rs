@@ -2,7 +2,7 @@
 //! nur was das Spiel braucht (RFC 6455, kurze Nachrichten, keine Erweiterungen).
 //! Lauscht unverschlüsselt auf 127.0.0.1, TLS macht der Webserver davor (siehe einrichten.sh).
 
-use crate::{Raus, Server};
+use crate::{netz, Raus, Server};
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 const NACHRICHT_MAX: usize = 4096;
 const LEITUNGEN_MAX: usize = 1000;
+const LEITUNGEN_JE_IP: usize = 20;
 const WARTESCHLANGE: usize = 256; // Nachrichten, danach gilt der Empfänger als weg
 const STILLE: Duration = Duration::from_secs(20); // das Spiel meldet sich alle 3 s
 
@@ -20,16 +21,22 @@ const STILLE: Duration = Duration::from_secs(20); // das Spiel meldet sich alle 
 #[derive(Default)]
 pub struct Zentrale {
     pub server: Server,
-    leitungen: HashMap<u64, (SyncSender<Raus>, TcpStream)>,
+    leitungen: HashMap<u64, (SyncSender<Raus>, TcpStream, IpAddr)>,
     nummer: u64,
 }
 
 impl Zentrale {
+    /// Ob von diesem Anschluss noch eine Leitung dazukommen darf. Vom eigenen Rechner immer: Dann fehlt
+    /// X-Forwarded-For, und alle Browser teilen sich die Adresse des Webservers.
+    fn darf(&self, ip: IpAddr) -> bool {
+        ip.is_loopback() || self.leitungen.values().filter(|l| l.2 == ip).count() < LEITUNGEN_JE_IP
+    }
+
     /// Stellt alles zu, was sich im Server angesammelt hat. Blockiert nie.
     pub fn zustellen(&mut self) {
         for (an, was) in std::mem::take(&mut self.server.post) {
             let schluss = matches!(was, Raus::Schluss);
-            let Some((s, strom)) = self.leitungen.get(&an) else { continue };
+            let Some((s, strom, _)) = self.leitungen.get(&an) else { continue };
             if s.try_send(was).is_err() {
                 let _ = strom.shutdown(Shutdown::Both); // kommt nicht hinterher oder ist weg
             } else if !schluss {
@@ -75,26 +82,33 @@ fn bedienen(mut strom: TcpStream, z: &Mutex<Zentrale>) -> io::Result<()> {
     let Some(schluessel) = schluessel else {
         return strom.write_all(b"HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 18\r\n\r\nHolzlaster-Server\n");
     };
-    write!(strom, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", antwort(&schluessel))?;
     // Der Angabe des vorgeschalteten Webservers nur glauben, wenn er auf demselben Rechner läuft
     let von = strom.peer_addr()?.ip();
     let ip = weiter.filter(|_| von.is_loopback()).unwrap_or(von);
     let (s, r) = sync_channel(WARTESCHLANGE);
     let id = {
         let mut z = sperren(z);
+        if !z.darf(netz(ip)) {
+            drop(z);
+            return strom.write_all(b"HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        }
         z.nummer += 1;
         let id = z.nummer;
-        z.leitungen.insert(id, (s, strom.try_clone()?));
+        z.leitungen.insert(id, (s, strom.try_clone()?, netz(ip)));
         id
     };
-    let ausgang = strom.try_clone()?;
-    let schreiber = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || schreiben(ausgang, r));
-    let ende = if schreiber.is_ok() { empfangen(&mut lesen, id, ip, z) } else { Ok(()) };
+    let ende = begruesst(strom, r, &schluessel).and_then(|_| empfangen(&mut lesen, id, ip, z));
     let mut z = sperren(z);
     z.leitungen.remove(&id);
     z.server.web_weg(id);
     z.zustellen();
     ende
+}
+
+/// Nimmt die Leitung an und startet den Faden, der darauf schreibt.
+fn begruesst(mut strom: TcpStream, r: Receiver<Raus>, schluessel: &str) -> io::Result<()> {
+    write!(strom, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", antwort(schluessel))?;
+    std::thread::Builder::new().stack_size(128 * 1024).spawn(move || schreiben(strom, r)).map(|_| ())
 }
 
 fn empfangen(lesen: &mut impl Read, id: u64, ip: IpAddr, z: &Mutex<Zentrale>) -> io::Result<()> {
@@ -275,6 +289,29 @@ mod tests {
         let (k, ip) = kopf(&mut &b"GET / HTTP/1.1\r\nsec-websocket-KEY:  abc \r\nX-Forwarded-For: 1.1.1.1, 2.2.2.2\r\n\r\n"[..]).unwrap();
         assert_eq!((k.as_deref(), ip), (Some("abc"), Some("2.2.2.2".parse().unwrap())));
         assert!(kopf(&mut &[b'x'; 9000][..]).is_err());
+    }
+
+    #[test]
+    fn leitungen_je_anschluss() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (ziel, z) = (l.local_addr().unwrap(), Arc::new(Mutex::new(Zentrale::default())));
+        let zz = z.clone();
+        std::thread::spawn(move || lauschen(l, zz));
+        let kommt = |von: &str| {
+            let mut s = TcpStream::connect(ziel).unwrap();
+            write!(s, "GET / HTTP/1.1\r\nSec-WebSocket-Key: abc\r\n{von}\r\n").unwrap();
+            let mut b = [0; 12];
+            s.read_exact(&mut b).unwrap();
+            (b.ends_with(b"101"), s)
+        };
+        let fremd = "X-Forwarded-For: 2001:db8::1\r\n";
+        let mut offen: Vec<_> = (0..LEITUNGEN_JE_IP).map(|_| kommt(fremd)).collect();
+        assert!(offen.iter().all(|o| o.0));
+        assert!(!kommt("X-Forwarded-For: 2001:db8::2\r\n").0, "dasselbe /64 ist derselbe Anschluss");
+        assert!(kommt("X-Forwarded-For: 2001:db8:1::1\r\n").0);
+        assert!((0..LEITUNGEN_JE_IP + 5).map(|_| kommt("")).collect::<Vec<_>>().iter().all(|o| o.0), "ohne Angabe keine Grenze");
+        offen.pop();
+        assert!((0..50).any(|_| { std::thread::sleep(Duration::from_millis(20)); kommt(fremd).0 }), "wer geht, macht Platz");
     }
 
     #[test]
