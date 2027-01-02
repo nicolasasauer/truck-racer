@@ -39,6 +39,7 @@ func run() -> void:
 		gap = minf(gap, g.foe.sim.gap_to(g.me.sim))
 	g.hud.steer = 0.0
 	check("Lässt sich abdrängen", g.foe_off.length() > 1.5, "%.2f m in 2 s" % g.foe_off.length())
+	check("Dabei nicht durchscheinend", g.foe._mat.albedo_color.a == 1.0)
 	check("Nicht durch ihn hindurch", gap > -0.9, "%.2f m" % gap)
 	g.hud.gas = false; put(-80.0, 0.0, 0.0); await frames(600)
 	check("Findet auf seine Linie zurück", not g.foe_free and g.foe_off.length() < 0.15 and g.foe.sim.speed > 8.0, "%.2f m" % g.foe_off.length())

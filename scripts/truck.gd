@@ -528,12 +528,12 @@ func _burst(allowed := 0) -> void:
 
 ## Ohne Kollision scheint der andere LKW durch, solange beide ineinander stehen.
 func fade_near(o: TruckSim) -> void:
-	var near := 99.0 if not solid else 1e6
+	var near := 99.0
 	var mine := [sim.p1, sim.p2 + Vector2.from_angle(sim.a2) * 2.0, sim.p2 - Vector2.from_angle(sim.a2) * 2.0]
 	for q: Vector2 in [o.p1, o.p2 + Vector2.from_angle(o.a2) * 2.0, o.p2 - Vector2.from_angle(o.a2) * 2.0]:
 		for m: Vector2 in mine:
 			near = minf(near, m.distance_to(q))
-	var a := clampf(remap(near, 2.4, 3.8, 0.3, 1.0), 0.3, 0.55 if ghost else 1.0)
+	var a := 1.0 if solid else clampf(remap(near, 2.4, 3.8, 0.3, 1.0), 0.3, 0.55 if ghost else 1.0)
 	if warm > 0:
 		warm -= 1
 		a = minf(a, 0.99)
