@@ -174,7 +174,11 @@ func _ready() -> void:
 	scanner.trouble.connect(func(m: String) -> void:
 		_search()
 		hud.lobby_l.text = m)
-	hud.duo.connect(func() -> void: hud.show_panel("duo"))
+	hud.duo.connect(func() -> void:
+		if hud.web:   # ohne WLAN-Suche und Bluetooth bleibt nur online
+			hud.show_online(Hud.ONLINE_TEXT)
+		else:
+			hud.show_panel("duo"))
 	net.profile_in.connect(_rival_profile)
 	hud.solo.connect(_begin)
 	hud.host.connect(_host)

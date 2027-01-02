@@ -36,6 +36,7 @@ signal notch(k: int)     # Lenkregler rastet: -4..4
 const INK := Color("16211f")
 const CREAM := Color("f6f0e2")
 const RED := Color("c5402e")
+const ONLINE_TEXT := "Eröffne einen Raum und schick den Code weiter. Oder gib den Code ein, den du bekommen hast."
 
 var steer := 0.0
 var gas := false
@@ -102,6 +103,7 @@ var lobby_l: Label
 var ip_box: HBoxContainer
 var ip_edit: LineEdit
 var code_edit: LineEdit
+var code_pad: PanelContainer   # Tasten für den Raumcode, im Browser klappt die Handytastatur nicht auf
 var online_l: Label
 var lobby_start: Button
 var res_t: Label
@@ -293,8 +295,7 @@ func _build_panels() -> void:
 	v.custom_minimum_size.x = 300
 	_button(v, "Solo fahren", func() -> void: solo.emit(), true)
 	_button(v, "Kampagne", func() -> void: campaign.emit())
-	# Browser dürfen kein UDP: zu zweit geht dort erst, wenn der Server WebSockets spricht
-	_button(v, "Zu zweit", func() -> void: duo.emit()).visible = not web
+	_button(v, "Zu zweit", func() -> void: duo.emit())
 	var gb := _button(v, "Automatik", func() -> void: gearbox.emit(not manual))
 	gb.name = "Schaltung"
 	var sr := HBoxContainer.new()
@@ -313,7 +314,7 @@ func _build_panels() -> void:
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(v, "Spiel eröffnen", func() -> void: host.emit(), true)
 	_button(v, "Spiel beitreten", func() -> void: search.emit())
-	_button(v, "Online fahren", func() -> void: show_online("Eröffne einen Raum und schick den Code weiter. Oder gib den Code ein, den du bekommen hast."))
+	_button(v, "Online fahren", func() -> void: show_online(ONLINE_TEXT))
 	bump_b = _button(v, "Kollision: an", func() -> void: bump.emit(not bump_on))
 	_button(v, "Zurück", func() -> void: cancel.emit())
 
@@ -331,7 +332,9 @@ func _build_panels() -> void:
 	code_edit.text_submitted.connect(func(t: String) -> void: join_online.emit(t))
 	cb.add_child(code_edit)
 	_button(cb, "Beitreten", func() -> void: join_online.emit(code_edit.text))
-	_button(v, "Zurück", func() -> void: duo.emit())
+	_button(v, "Zurück", func() -> void:
+		if web: cancel.emit()
+		else: duo.emit())
 
 	v = _panel("lobby", true)
 	lobby_t = _label(v, "", 48)
@@ -392,6 +395,7 @@ func _build_panels() -> void:
 	ql.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(qr_card)
 	qr_card.hide()
+	_build_code_pad()
 	v = _panel("scan")
 	v.custom_minimum_size.x = 640
 	scan_l = _label(v, "", 28, CREAM, false)
@@ -409,6 +413,30 @@ func _build_panels() -> void:
 	note_l = _label(root, "", 28)
 	_at(note_l, 0.5, 1, -400, -150, 800, 40)
 	note_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+func _build_code_pad() -> void:
+	var v := _card(root)
+	code_pad = v.get_parent()
+	code_pad.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	code_pad.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	code_pad.grow_vertical = Control.GROW_DIRECTION_BOTH
+	code_pad.offset_right = -36
+	code_pad.hide()
+	_label(v, "Code antippen", 32)
+	var g := GridContainer.new()
+	g.columns = 6
+	v.add_child(g)
+	for c in Net.LETTERS:
+		_code_key(g, c, func() -> void:
+			if Net.clean_code(code_edit.text).length() < 5: code_edit.text += c)
+	_code_key(g, "⌫", func() -> void: code_edit.text = code_edit.text.left(-1))
+
+func _code_key(p: Node, t: String, cb: Callable) -> void:
+	var b := _button(p, t, cb)
+	b.name = "Taste" + t
+	b.custom_minimum_size = Vector2(76, 72)
+	for st: String in ["normal", "hover", "pressed"]:   # schmaler als normale Knöpfe
+		b.add_theme_stylebox_override(st, _box(Color("dccfb2") if st == "pressed" else CREAM, 10, 4, 4))
 
 func _draw_stars(c: Control, n: int, r: float) -> void:
 	for i in 3:
@@ -680,6 +708,7 @@ func show_panel(id: String) -> void:
 	version_l.visible = id in ["menu", "duo", "online", "lobby"]
 	if id != "lobby":
 		qr_card.hide()
+	code_pad.visible = id == "online" and web and not keys
 	race.visible = id in ["", "pause", "result"]
 	touch_on = id == ""
 	_show_pad()
@@ -704,6 +733,7 @@ func use_keys(on: bool) -> void:
 	if keys != on:
 		keys = on
 		_show_pad()
+		code_pad.visible = web and not keys and panels["online"].visible
 
 func note(txt: String, sec := 4.0) -> void:
 	note_l.text = txt

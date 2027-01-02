@@ -39,7 +39,11 @@ func _initialize() -> void:
 		g.net.bt = load("res://tests/funk.gd").new()
 		g.net.no_lan = true
 	if online():   # über den Vermittlungsserver, den tests/sitzung.sh startet
-		Net.server = "localhost"; Net.server_port = 47119
+		Net.server = "localhost"; Net.server_port = 47119; Net.web_url = "ws://127.0.0.1:47118"
+		# --browser=host|gast|beide: dieser Spieler hat wie im Browser nur WebSocket
+		var wer := ""
+		for a in OS.get_cmdline_user_args(): if a.begins_with("--browser="): wer = a.get_slice("=", 1)
+		g.net.web_only = wer == role or wer == "beide"
 	run.call_deferred()
 func run() -> void:
 	var host := role == "host"
@@ -61,6 +65,9 @@ func run() -> void:
 	elif host: g._host()
 	else: g._search()
 	check("Verbunden", await until(func(): return g.net.active and g.rival != null, 16))
+	if online():
+		var soll := "--browser" in " ".join(OS.get_cmdline_user_args())
+		check("Richtiger Weg (%s)" % ("WebSocket" if soll else "UDP"), (g.net.multiplayer.multiplayer_peer is BtPeer) == soll)
 	# 1. drei Runden hintereinander, mal startet der eine, mal der andere
 	for r in 3:
 		await wait(0.8)

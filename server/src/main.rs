@@ -12,10 +12,24 @@
 //! GASTGEBER, GAST und WEG kommen vom Spiel-Socket selbst, danach wird von dort alles weitergeleitet.
 //! Anfragen mit Antwort müssen mindestens so lang sein wie die Antwort, sonst ließe sich der
 //! Server als Verstärker für Angriffe mit gefälschtem Absender missbrauchen.
+//!
+//! Browser dürfen kein UDP. Für sie gibt es dieselben Räume per WebSocket (web.rs), Steuerung als
+//! Textnachricht ohne Kopf, Spieldaten binär. Ein App-Gastgeber ist auf beiden Wegen gleichzeitig da.
+//!   NEU <version>            -> RAUM <code> <schlüssel>     (Raum anlegen und gleich Gastgeber sein)
+//!   GASTGEBER <code> <schl.> -> DA | FEHLT
+//!   GAST <code> <version>    -> DA | VOLL | FEHLT | VERSION | WARTE (Gastgeber hat keinen WebSocket)
+//!   ENDE                        Gastgeber schließt den Raum
+//!   LEBT                        Lebenszeichen, hält Leitung und Raum offen
+//! Der Gastgeber erfährt mit GAST und WEG, ob ein WebSocket-Gast da ist. Ist der Gastgeber weg,
+//! wird die Leitung des Gasts getrennt. Per UDP antwortet FRAGE <code> <version> WEB mit WEB, wenn
+//! der Gastgeber im Browser spielt und der Gast deshalb auch per WebSocket kommen muss.
+
+mod web;
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, UdpSocket};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const KOPF: &str = "HLR1 ";
@@ -34,6 +48,23 @@ struct Raum {
     gast: Option<SocketAddr>,
     gastgeber_da: Instant,
     gast_da: Instant,
+    web_gastgeber: Option<u64>, // Nummern der WebSocket-Leitungen
+    web_gast: Option<u64>,
+}
+
+impl Raum {
+    fn voll(&self, jetzt: Instant) -> bool {
+        self.web_gast.is_some() || (self.gast.is_some() && jetzt.duration_since(self.gast_da) < GAST_WEG)
+    }
+}
+
+/// Was an eine WebSocket-Leitung geht
+#[derive(Debug, PartialEq)]
+pub enum Raus {
+    Text(String),
+    Daten(Vec<u8>),
+    Pong(Vec<u8>),
+    Schluss,
 }
 
 struct Zaehler {
@@ -53,10 +84,12 @@ impl Zaehler {
 }
 
 #[derive(Default)]
-struct Server {
+pub struct Server {
     raeume: HashMap<String, Raum>,
     wo: HashMap<SocketAddr, (String, Zaehler)>,
     fragen: HashMap<IpAddr, Zaehler>,
+    web_wo: HashMap<u64, (String, Zaehler)>,
+    pub post: Vec<(u64, Raus)>, // wartet auf Zustellung durch web.rs
 }
 
 fn zufall(n: usize) -> String {
@@ -110,10 +143,7 @@ impl Server {
             let (code, _) = self.wo.remove(&von)?;
             let r = self.raeume.get_mut(&code)?;
             if r.gastgeber == Some(von) {
-                if let Some(g) = r.gast {
-                    self.wo.remove(&g);
-                }
-                self.raeume.remove(&code);
+                self.schliessen(&code);
             } else if r.gast == Some(von) {
                 r.gast = None;
             }
@@ -124,23 +154,19 @@ impl Server {
             return None;
         }
         match w[..] {
-            ["NEU", ..] if self.raeume.len() < RAEUME_MAX => {
-                let code = (0..20).map(|_| zufall(5)).find(|c| !self.raeume.contains_key(c))?;
-                let schluessel = zufall(20);
-                let antwort = format!("RAUM {code} {schluessel}");
-                self.raeume.insert(code, Raum { schluessel, version: w.get(1).unwrap_or(&"").chars().take(12).collect(), gastgeber: None, gast: None, gastgeber_da: jetzt, gast_da: jetzt });
-                Some(antwort)
-            }
+            ["NEU", ..] => self.anlegen(w.get(1).unwrap_or(&""), jetzt).map(|(c, k)| format!("RAUM {c} {k}")),
             ["FRAGE", code, ..] => Some(match self.raeume.get(code) {
-                Some(r) if r.gastgeber.is_none() => "FEHLT".into(),
+                Some(r) if r.gastgeber.is_none() && r.web_gastgeber.is_none() => "FEHLT".into(),
                 Some(r) if w.get(2).unwrap_or(&"") != &r.version => "VERSION".into(),
-                Some(r) if r.gast.is_some() && jetzt.duration_since(r.gast_da) < GAST_WEG => "VOLL".into(),
-                Some(_) => "OFFEN".into(),
+                Some(r) if r.voll(jetzt) => "VOLL".into(),
+                Some(r) if r.gastgeber.is_some() => "OFFEN".into(),
+                // Ältere Spiele können keinen WebSocket, für sie ist es die falsche Version
+                Some(_) => if w.get(3) == Some(&"WEB") { "WEB" } else { "VERSION" }.into(),
                 None => "FEHLT".into(),
             }),
             ["GAST", code, ..] => {
                 let r = self.raeume.get_mut(code)?;
-                if r.gastgeber == Some(von) || (r.gast.is_some_and(|g| g != von) && jetzt.duration_since(r.gast_da) < GAST_WEG) {
+                if r.gastgeber.is_none() || r.gastgeber == Some(von) || r.web_gast.is_some() || (r.gast.is_some_and(|g| g != von) && jetzt.duration_since(r.gast_da) < GAST_WEG) {
                     return None;
                 }
                 r.gast_da = jetzt;
@@ -154,8 +180,139 @@ impl Server {
         }
     }
 
+    fn anlegen(&mut self, version: &str, jetzt: Instant) -> Option<(String, String)> {
+        if self.raeume.len() >= RAEUME_MAX {
+            return None;
+        }
+        let code = (0..20).map(|_| zufall(5)).find(|c| !self.raeume.contains_key(c))?;
+        let schluessel = zufall(20);
+        let version = version.chars().take(12).collect();
+        self.raeume.insert(code.clone(), Raum { schluessel: schluessel.clone(), version, gastgeber: None, gast: None, gastgeber_da: jetzt, gast_da: jetzt, web_gastgeber: None, web_gast: None });
+        Some((code, schluessel))
+    }
+
+    fn schliessen(&mut self, code: &str) {
+        let Some(r) = self.raeume.remove(code) else { return };
+        for a in [r.gastgeber, r.gast].into_iter().flatten() {
+            self.wo.remove(&a);
+        }
+        for id in [r.web_gastgeber, r.web_gast].into_iter().flatten() {
+            self.trennen(id);
+        }
+    }
+
+    fn trennen(&mut self, id: u64) {
+        self.web_wo.remove(&id);
+        self.post.push((id, Raus::Schluss));
+    }
+
+    /// Textnachricht einer WebSocket-Leitung
+    pub fn web_text(&mut self, id: u64, ip: IpAddr, text: &str, jetzt: Instant) {
+        let w: Vec<&str> = text.split_whitespace().collect();
+        if let Some((code, _)) = self.web_wo.get(&id) {
+            let code = code.clone();
+            if let Some(r) = self.raeume.get_mut(&code).filter(|r| r.web_gastgeber == Some(id)) {
+                r.gastgeber_da = jetzt;
+                if w[..] == ["ENDE"] {
+                    self.schliessen(&code);
+                }
+            }
+            return;
+        }
+        // Gezählt werden nur neue Räume und falsche Codes: Wer nach einem Abriss wiederkommt, darf oft fragen
+        let z = self.fragen.entry(ip).or_insert(Zaehler { seit: jetzt, n: 0 });
+        if z.n >= FRAGEN_JE_MINUTE && jetzt.duration_since(z.seit) < Duration::from_secs(60) {
+            return self.trennen(id);
+        }
+        let (code, antwort) = match w[..] {
+            ["NEU", version] => {
+                z.frei(jetzt, Duration::from_secs(60), FRAGEN_JE_MINUTE);
+                let Some((c, k)) = self.anlegen(version, jetzt) else { return self.trennen(id) };
+                self.raeume.get_mut(&c).unwrap().web_gastgeber = Some(id);
+                (Some(c.clone()), format!("RAUM {c} {k}"))
+            }
+            ["GASTGEBER", code, schluessel] => match self.raeume.get_mut(code).filter(|r| r.schluessel == schluessel) {
+                Some(r) => {
+                    r.gastgeber_da = jetzt;
+                    let alte = [r.web_gastgeber.replace(id), r.web_gast.take()];
+                    alte.into_iter().flatten().for_each(|a| self.trennen(a));
+                    (Some(code.into()), "DA".into())
+                }
+                None => {
+                    z.frei(jetzt, Duration::from_secs(60), FRAGEN_JE_MINUTE);
+                    (None, "FEHLT".into())
+                }
+            },
+            ["GAST", code, version] => match self.raeume.get_mut(code) {
+                None => {
+                    z.frei(jetzt, Duration::from_secs(60), FRAGEN_JE_MINUTE);
+                    (None, "FEHLT".into())
+                }
+                Some(r) if r.version != version => (None, "VERSION".into()),
+                Some(r) if r.voll(jetzt) => (None, "VOLL".into()),
+                Some(r) => match r.web_gastgeber {
+                    None => (None, "WARTE".into()),
+                    Some(g) => {
+                        r.web_gast = Some(id);
+                        if let Some(alt) = r.gast.take() {
+                            self.wo.remove(&alt); // längst verstummt, sonst wäre der Raum voll
+                        }
+                        self.post.push((g, Raus::Text("GAST".into())));
+                        (Some(code.into()), "DA".into())
+                    }
+                },
+            },
+            _ => return self.trennen(id),
+        };
+        if let Some(c) = code {
+            self.web_wo.insert(id, (c, Zaehler { seit: jetzt, n: 0 }));
+        }
+        self.post.push((id, Raus::Text(antwort)));
+    }
+
+    /// Spieldaten einer WebSocket-Leitung, gehen unverändert an die andere Seite
+    pub fn web_daten(&mut self, id: u64, daten: Vec<u8>, jetzt: Instant) {
+        let Some((code, z)) = self.web_wo.get_mut(&id) else { return };
+        if !z.frei(jetzt, Duration::from_secs(1), PAKETE_JE_SEKUNDE) {
+            return self.trennen_mit_folgen(id); // hier darf nichts still verloren gehen
+        }
+        let Some(r) = self.raeume.get_mut(code) else { return };
+        let ziel = if r.web_gastgeber == Some(id) {
+            r.gastgeber_da = jetzt;
+            r.web_gast
+        } else {
+            r.web_gastgeber
+        };
+        if let Some(ziel) = ziel {
+            self.post.push((ziel, Raus::Daten(daten)));
+        }
+    }
+
+    fn trennen_mit_folgen(&mut self, id: u64) {
+        self.web_weg(id);
+        self.trennen(id);
+    }
+
+    /// Die Leitung ist zu. Der Raum bleibt für das Wiederkommen offen.
+    pub fn web_weg(&mut self, id: u64) {
+        let Some((code, _)) = self.web_wo.remove(&id) else { return };
+        let Some(r) = self.raeume.get_mut(&code) else { return };
+        if r.web_gastgeber == Some(id) {
+            r.web_gastgeber = None;
+            if let Some(g) = r.web_gast.take() {
+                self.trennen(g);
+            }
+        } else if r.web_gast == Some(id) {
+            r.web_gast = None;
+            if let Some(g) = r.web_gastgeber {
+                self.post.push((g, Raus::Text("WEG".into())));
+            }
+        }
+    }
+
     fn aufraeumen(&mut self, jetzt: Instant) {
-        self.raeume.retain(|_, r| jetzt.duration_since(r.gastgeber_da) < STILL);
+        let alt: Vec<String> = self.raeume.iter().filter(|(_, r)| jetzt.duration_since(r.gastgeber_da) >= STILL).map(|(c, _)| c.clone()).collect();
+        alt.iter().for_each(|c| self.schliessen(c));
         let raeume = &self.raeume;
         self.wo.retain(|a, (c, _)| raeume.get(c).is_some_and(|r| r.gastgeber == Some(*a) || r.gast == Some(*a)));
         self.fragen.retain(|_, z| jetzt.duration_since(z.seit) < Duration::from_secs(60));
@@ -167,17 +324,36 @@ fn main() -> std::io::Result<()> {
     let s = UdpSocket::bind(&adresse)?;
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     println!("Holzlaster-Server lauscht auf {adresse}");
-    let (mut server, mut puffer, mut zuletzt) = (Server::default(), [0u8; 2048], Instant::now());
+    let z = Arc::new(Mutex::new(web::Zentrale::default()));
+    // Ohne WebSocket geht App gegen App trotzdem
+    let web = std::env::args().nth(2).unwrap_or_else(|| "127.0.0.1:47112".into());
+    match TcpListener::bind(&web) {
+        Ok(l) => {
+            println!("WebSocket für Browser auf {web}");
+            let z = z.clone();
+            std::thread::spawn(move || web::lauschen(l, z));
+        }
+        Err(e) => eprintln!("Kein WebSocket auf {web}: {e}"),
+    }
+    let (mut puffer, mut zuletzt) = ([0u8; 2048], Instant::now());
     loop {
         // Fehler einzelner Pakete (Zeitablauf, unerreichbarer Empfänger) dürfen nichts beenden
         if let Ok((n, von)) = s.recv_from(&mut puffer) {
-            if let Some((ziel, daten)) = server.paket(von, &puffer[..n], Instant::now()) {
+            let raus = {
+                let mut z = web::sperren(&z);
+                let raus = z.server.paket(von, &puffer[..n], Instant::now());
+                z.zustellen();
+                raus
+            };
+            if let Some((ziel, daten)) = raus {
                 let _ = s.send_to(&daten, ziel);
             }
         }
         if zuletzt.elapsed() > Duration::from_secs(5) {
             zuletzt = Instant::now();
-            server.aufraeumen(zuletzt);
+            let mut z = web::sperren(&z);
+            z.server.aufraeumen(zuletzt);
+            z.zustellen();
         }
     }
 }
@@ -260,5 +436,101 @@ mod tests {
         for i in 0..2000 { frage(&mut s, a(i + 300), "NEU", z); }
         assert_eq!(s.raeume.len(), RAEUME_MAX);
         for muell in [&b"HLR1 "[..], b"HLR1 GAST", b"HLR1 \xff\xfe", b""] { s.paket(a(8), muell, z); }
+    }
+
+    fn web(s: &mut Server, id: u64, t: &str, z: Instant) -> String {
+        s.web_text(id, [10, 9, 0, id as u8].into(), t, z);
+        match s.post.pop() {
+            Some((an, Raus::Text(t))) if an == id => t,
+            x => format!("{x:?}"),
+        }
+    }
+    fn post(s: &mut Server) -> Vec<(u64, Raus)> {
+        std::mem::take(&mut s.post)
+    }
+    fn t(s: &str) -> Raus {
+        Raus::Text(s.into())
+    }
+
+    #[test]
+    fn web_gast_bei_app_gastgeber() {
+        let (mut s, z) = (Server::default(), Instant::now());
+        let (c, k) = raum(&mut s, z);
+        let gast = format!("GAST {c} ");
+        s.raeume.get_mut(&c).unwrap().version = "12".into();
+        let gast = gast + "12";
+        assert_eq!(web(&mut s, 2, &format!("GAST {c} 11"), z), "VERSION");
+        assert_eq!(web(&mut s, 2, &gast, z), "WARTE", "App ohne WebSocket");
+        assert_eq!(web(&mut s, 1, &format!("GASTGEBER {c} FALSCH"), z), "FEHLT");
+        assert_eq!(web(&mut s, 1, &format!("GASTGEBER {c} {k}"), z), "DA");
+        assert_eq!(web(&mut s, 2, &gast, z), "DA");
+        assert_eq!(post(&mut s), [(1, t("GAST"))]);
+        s.web_daten(2, b"her".to_vec(), z);
+        s.web_daten(1, b"hin".to_vec(), z);
+        assert_eq!(post(&mut s), [(1, Raus::Daten(b"her".to_vec())), (2, Raus::Daten(b"hin".to_vec()))]);
+        // Der Platz ist für alle belegt, auch für Apps
+        assert_eq!(web(&mut s, 3, &gast, z), "VOLL");
+        assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c} 12 WEB"), z).unwrap(), "VOLL");
+        frage(&mut s, a(3), &format!("GAST {c}"), z);
+        assert!(s.paket(a(3), b"x", z).is_none());
+        s.web_weg(2);
+        assert_eq!(post(&mut s), [(1, t("WEG"))]);
+        assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c} 12"), z).unwrap(), "OFFEN");
+        // Umgekehrt hält eine App den Browser draußen, bis sie verstummt
+        frage(&mut s, a(3), &format!("GAST {c}"), z);
+        assert_eq!(web(&mut s, 2, &gast, z), "VOLL");
+        let spaeter = z + Duration::from_secs(6);
+        assert_eq!(web(&mut s, 2, &gast, spaeter), "DA");
+        assert!(s.paket(a(3), b"x", spaeter).is_none());
+        post(&mut s);
+        frage(&mut s, a(1), "WEG", spaeter);
+        assert_eq!(post(&mut s), [(1, Raus::Schluss), (2, Raus::Schluss)]);
+        assert!(s.raeume.is_empty() && s.wo.is_empty() && s.web_wo.is_empty());
+    }
+
+    #[test]
+    fn web_gastgeber_kommt_wieder() {
+        let (mut s, z) = (Server::default(), Instant::now());
+        let r = web(&mut s, 1, "NEU 12", z);
+        let w: Vec<&str> = r.split(' ').collect();
+        let (c, k) = (w[1], w[2]);
+        assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c} 12 WEB"), z).unwrap(), "WEB");
+        assert_eq!(frage(&mut s, a(3), &format!("FRAGE {c} 12"), z).unwrap(), "VERSION", "alte App");
+        assert_eq!(web(&mut s, 2, &format!("GAST {c} 12"), z), "DA");
+        post(&mut s);
+        s.web_weg(1);
+        assert_eq!(post(&mut s), [(2, Raus::Schluss)]);
+        assert_eq!(web(&mut s, 3, &format!("GAST {c} 12"), z), "WARTE");
+        assert_eq!(web(&mut s, 4, &format!("GASTGEBER {c} {k}"), z), "DA");
+        assert_eq!(web(&mut s, 3, &format!("GAST {c} 12"), z), "DA");
+        post(&mut s);
+        // Neue Leitung, bevor die alte als tot auffällt
+        s.web_text(5, [10, 9, 0, 5].into(), &format!("GASTGEBER {c} {k}"), z);
+        assert_eq!(post(&mut s), [(4, Raus::Schluss), (3, Raus::Schluss), (5, t("DA"))]);
+        s.web_weg(4);
+        assert!(post(&mut s).is_empty(), "die alte Leitung nimmt nichts mehr mit");
+        // Lebenszeichen halten den Raum offen, danach verschwindet alles
+        let spaeter = z + Duration::from_secs(50);
+        s.web_text(5, [10, 9, 0, 5].into(), "LEBT", spaeter);
+        s.aufraeumen(z + STILL);
+        assert_eq!(s.raeume.len(), 1);
+        s.web_text(5, [10, 9, 0, 5].into(), "ENDE", spaeter);
+        assert_eq!(post(&mut s), [(5, Raus::Schluss)]);
+        assert!(s.raeume.is_empty() && s.web_wo.is_empty());
+    }
+
+    #[test]
+    fn web_begrenzt_missbrauch() {
+        let (mut s, z) = (Server::default(), Instant::now());
+        let n = (0..100).filter(|_| web(&mut s, 7, "GAST ABCDE 12", z) == "FEHLT").count();
+        assert_eq!(n as u32, FRAGEN_JE_MINUTE);
+        let r = web(&mut s, 1, "NEU 12", z);
+        let c = r.split(' ').nth(1).unwrap().to_string();
+        assert_eq!(web(&mut s, 2, &format!("GAST {c} 12"), z), "DA");
+        post(&mut s);
+        for _ in 0..=PAKETE_JE_SEKUNDE { s.web_daten(2, vec![1], z); }
+        let p = post(&mut s);
+        assert_eq!(p[p.len() - 2..], [(1, t("WEG")), (2, Raus::Schluss)], "zu viel trennt sauber");
+        for muell in ["", "HALLO", "GAST", "GAST A B C D", "NEU"] { assert_eq!(web(&mut s, 9, muell, z), "Some((9, Schluss))"); }
     }
 }
