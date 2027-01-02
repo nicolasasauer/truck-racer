@@ -38,6 +38,8 @@ var _clear := false        # beide LKWs waren seit Start/Zurücksetzen getrennt
 var lane_bias := 0.0      # Fahrspur des Autopiloten (Aufnahme von Brenner)
 var foe: Truck             # Brenner im Duell, fährt eine Aufzeichnung ab
 var foe_data := PackedFloat32Array()
+var my_run := PackedFloat32Array()   # eigene Fahrt in Campaign.REKORD, aufgezeichnet wie bei Brenner
+var best_run := PackedFloat32Array()
 var foe_t := 0.0          # seine Uhr: bleibt zurück, wenn ihn etwas aufhält
 var foe_rate := 1.0
 var foe_side := 0.0       # vom Stoß zur Seite versetzt, in m
@@ -122,6 +124,7 @@ func _ready() -> void:
 		hud.show_bump(on)
 		_save("wahl", {"kollision": on})
 		_tell())
+	_load_run()
 	haptik.on = bool(cf.get_value("wahl", "vibration", true))
 	hud.show_vibration(haptik.on)
 	hud.vibrate.connect(func(on: bool) -> void:
@@ -543,13 +546,20 @@ func _drop_foe() -> void:
 
 func _make_foe() -> void:
 	_drop_foe()
-	var f := FileAccess.open("res://ghosts/%d.bin" % stage, FileAccess.READ)
-	if f == null:
-		return
-	foe_data = f.get_buffer(f.get_length()).to_float32_array()
+	var mine := stage == Campaign.SELBST
+	if mine:
+		if not Campaign.record_ok():
+			return
+		foe_data = best_run
+	else:
+		var f := FileAccess.open("res://ghosts/%d.bin" % stage, FileAccess.READ)
+		if f == null:
+			return
+		foe_data = f.get_buffer(f.get_length()).to_float32_array()
 	foe = Truck.new()
 	add_child(foe)
-	foe.setup(track, Campaign.stage(stage).truck, Color("2c2f36"), true)
+	foe.setup(track, Campaign.stage(stage).truck, Catalog.PAINTS[paint_i] if mine else Color("2c2f36"), true)
+	foe.ghost = mine
 	foe_t = 0.0
 	foe_rate = 1.0
 	foe_side = 0.0
@@ -558,6 +568,32 @@ func _make_foe() -> void:
 	_foe_clear = false
 	_play_foe()
 
+## Meine beste Fahrt: Datei mit Zeit, dann Aufzeichnung
+const RUN_FILE := "user://rekord.bin"
+
+func _load_run() -> void:
+	Campaign.record = 0.0
+	best_run.clear()
+	var f := FileAccess.open(RUN_FILE, FileAccess.READ)
+	if f == null or f.get_length() < 4 + 48 or (f.get_length() - 4) % 24 != 0:
+		return
+	var d := f.get_buffer(f.get_length()).to_float32_array()
+	for v in d:
+		if not is_finite(v):
+			return
+	Campaign.record = d[0]
+	best_run = d.slice(1)
+
+func _keep_run() -> void:
+	if my_run.size() < 12 or (Campaign.record > 0.0 and my_time >= Campaign.record):
+		return
+	Campaign.record = my_time
+	best_run = my_run.duplicate()
+	if not _args.has("--bot"):
+		var f := FileAccess.open(RUN_FILE, FileAccess.WRITE)
+		if f:
+			f.store_buffer((PackedFloat32Array([my_time]) + best_run).to_byte_array())
+
 ## Aufzeichnung: 10 Werte pro Sekunde mal [x, z, a1, a2, Tempo, Lenkung]
 func _play_foe() -> void:
 	var n := foe_data.size() / 6
@@ -565,6 +601,8 @@ func _play_foe() -> void:
 	var i := int(k)
 	var w := k - i
 	var a := foe_data.slice(i * 6, i * 6 + 12)
+	if Vector2(a[0], a[1]).distance_to(Vector2(a[6], a[7])) > 8.0:   # zurückgesetzt: springen statt gleiten
+		w = 0.0
 	var sm := foe.sim
 	sm.p1 = Vector2(a[0], a[1]).lerp(Vector2(a[6], a[7]), w)
 	sm.a1 = lerp_angle(a[2], a[8], w)
@@ -587,7 +625,7 @@ func _play_foe() -> void:
 ## jedem Gerät woanders.
 func _bump_foe(dt: float) -> void:
 	var sm := foe.sim
-	var may := state == S.RACE and not net.active and foe_t * 10.0 < foe_data.size() / 6 - 2.0
+	var may := state == S.RACE and not foe.ghost and not net.active and foe_t * 10.0 < foe_data.size() / 6 - 2.0
 	if not _clear:   # nach „Auf die Strecke“ erst wieder fest, wenn beide frei stehen
 		_foe_clear = false
 		_clear = true
@@ -819,6 +857,7 @@ func _begin(st := -1) -> void:
 	penalty = 0.0
 	hud.show_penalty(_next_penalty())
 	my_time = 0.0
+	my_run.clear()
 	rival_time = 0.0
 	track.reset_posts()
 	cargo.clear()
@@ -827,7 +866,7 @@ func _begin(st := -1) -> void:
 	var duel: bool = stage >= 0 and Campaign.stage(stage).goal == "duell"
 	_line_up((2.4 if duel and lane_bias == 0.0 else lane_bias) if not net.active else (-2.4 if net.is_host() else 2.4))
 	hud.best_l.text = Campaign.goal_name(stage) if stage >= 0 else ("Bestzeit " + Hud.fmt(best) if best > 0.0 else "")
-	if stage >= 0 and Campaign.stage(stage).goal == "duell":
+	if stage >= 0 and Campaign.stage(stage).goal in ["duell", "selbst"]:
 		_make_foe()
 	hud.show_panel("")
 
@@ -950,6 +989,9 @@ func _physics_process(dt: float) -> void:
 	if state == S.RACE:
 		haptik.impact(me.sim.hit)
 		haptik.ride(me.sim, dt)
+		if stage == Campaign.REKORD and t_race * 10.0 >= my_run.size() / 6:
+			var sm := me.sim
+			my_run.append_array([sm.p1.x, sm.p1.y, sm.a1, sm.a2, sm.speed, sm.steer])
 		_track_progress(dt, thr)
 	if foe and state in [S.RACE, S.DONE]:
 		if state == S.DONE:
@@ -1014,6 +1056,8 @@ func _finish() -> void:
 	end_fine = _cargo_fine()
 	foe_late = maxf(t_race - foe_t, 0.0) if foe else 0.0
 	my_time = t_race + penalty + end_fine
+	if stage == Campaign.REKORD:
+		_keep_run()
 	var record := stage < 0 and (best <= 0.0 or my_time < best)
 	if _args.has("--bot"):
 		print("ZIEL %.2f s, Laenge %.0f m" % [my_time, track.length])
@@ -1046,8 +1090,11 @@ func _show_result() -> void:
 		if not solo:
 			if both:   # Zu zweit zählt der Durchschnitt beider Fahrer
 				t += "\n%s: %s, %d %%, %d Punkte" % [_foe("Mitfahrer"), Hud.fmt(rival_time), int(rival_cargo), int(rival_drift)]
-				t += "\nEs zählt euer Durchschnitt."
-				tm = (tm + rival_time) / 2.0
+				if stage == Campaign.SELBST:
+					t += "\nJeder fährt gegen sich selbst."
+				else:
+					t += "\nEs zählt euer Durchschnitt."
+					tm = (tm + rival_time) / 2.0
 				cg = (cg + rival_cargo) / 2.0
 				dr = (dr + rival_drift) / 2.0
 			else:
@@ -1060,6 +1107,11 @@ func _show_result() -> void:
 				stars[stage] = n
 				if not _args.has("--bot"):
 					_save("kampagne", {"sterne": stars})
+			if stage == Campaign.SELBST:
+				var gap := my_time - Campaign.own()
+				t += "\n%s %s als damals" % [_sec(snappedf(absf(gap), 0.1)), "schneller" if gap < 0.0 else "langsamer"]
+			elif stage == Campaign.REKORD and Campaign.record_ok():
+				t += "\nNächste Etappe: du gegen deine %s" % Hud.fmt(Campaign.record)
 			if n < 3:
 				t += "\n\n" + Campaign.goal_text(stage)
 			elif stage == Campaign.FINALE:

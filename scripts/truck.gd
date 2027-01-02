@@ -24,6 +24,7 @@ var quiet := false     # im Menü kein Motorlärm
 var sim := TruckSim.new()
 var track: Track
 var remote := false
+var ghost := false       # immer durchscheinend (eigene frühere Fahrt)
 var tractor := Node3D.new()
 var trailer := Node3D.new()
 var _body1 := Node3D.new()
@@ -496,7 +497,7 @@ func fade_near(o: TruckSim) -> void:
 	for q: Vector2 in [o.p1, o.p2 + Vector2.from_angle(o.a2) * 2.0, o.p2 - Vector2.from_angle(o.a2) * 2.0]:
 		for m: Vector2 in mine:
 			near = minf(near, m.distance_to(q))
-	var a := clampf(remap(near, 2.4, 3.8, 0.3, 1.0), 0.3, 1.0)
+	var a := clampf(remap(near, 2.4, 3.8, 0.3, 1.0), 0.3, 0.55 if ghost else 1.0)
 	_mat.albedo_color.a = a
 	var tr := BaseMaterial3D.TRANSPARENCY_DISABLED if a >= 1.0 else BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
 	if _mat.transparency != tr:

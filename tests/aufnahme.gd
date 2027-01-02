@@ -30,6 +30,7 @@ func run() -> void:
 	var out: Dictionary = Campaign.targets.duplicate()
 	var only := OS.get_cmdline_user_args()
 	for i in Campaign.count():
+		if i == Campaign.SELBST: continue   # Gegner ist die eigene Fahrt
 		if only.size() and not str(i) in only: continue
 		var st: Dictionary = Campaign.stage(i)
 		var a: Array = await drive(i, 5.0, false)

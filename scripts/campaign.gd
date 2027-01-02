@@ -2,13 +2,16 @@ class_name Campaign
 extends RefCounted
 ## Kampagne: 5 kurze Kapitel mit je 3 Etappen, manche mit einer Zusatzetappe. Jede Etappe hat ein anderes Ziel,
 ## damit sich Strecken nicht abnutzen. Texte bleiben kurz und sind freiwillig.
-## goal: zeit | ladung | leer (möglichst viel verlieren) | drift | duell.  t = [3 Sterne, 2 Sterne]; Ankommen gibt immer 1.
+## goal: zeit | ladung | leer (möglichst viel verlieren) | drift | duell | selbst (gegen die eigene beste Fahrt aus REKORD).  t = [3 Sterne, 2 Sterne]; Ankommen gibt immer 1.
 ## limit = Zeitlimit für Ladungsetappen, sonst könnte man einfach schleichen.
 ## Nummern: Kapitel * 3 + Etappe, ab 15 die Zusatzetappen. Daran hängen gespeicherte Sterne,
 ## Aufnahmen und das Spiel zu zweit, also nie umsortieren, Neues nur hinten anhängen.
 
-const EXTRA: Array[int] = [3]   # Kapitel der Zusatzetappen 15, 16 …
+const EXTRA: Array[int] = [3, 4, 4]   # Kapitel der Zusatzetappen 15, 16 …
 const FINALE := 14
+const REKORD := 16
+const SELBST := 17   # dieselbe Strecke noch einmal
+const AHEAD := 3.0   # s Vorsprung auf sich selbst für 3 Sterne
 const NEED := 4   # Sterne im Kapitel, um das nächste zu öffnen
 
 const CHAPTERS: Array[Dictionary] = [
@@ -32,11 +35,22 @@ const CHAPTERS: Array[Dictionary] = [
 	{year = "2026", title = "Familiensache", text = "Jetzt bist du dran. In der Halle steht noch immer der alte Holzlaster, und auf dem Hof parkt jemand namens Brenner junior.", stages = [
 		{title = "Hildes Linie", text = "Hilde sitzt mit Stoppuhr und Kaffee am Rand. Die Uhr hat sie vergessen, sie will Drifts sehen.", map = 0, rev = false, sky = "abend", truck = 0, goal = "drift"},
 		{title = "Mondmilch", text = "Dieselbe Milch wie 1986, derselbe Canyon. Nur diesmal bei Nacht.", map = 1, rev = true, sky = "nacht", truck = 1, goal = "ladung"},
-		{title = "Doppelt oder nichts", text = "„Mein Vater schuldet deiner Oma zwei Abendessen. Fahren wir es aus?“ (Brenner junior)", map = 2, rev = true, sky = "regen", truck = 3, goal = "duell"}]},
+		{title = "Doppelt oder nichts", text = "„Mein Vater schuldet deiner Oma zwei Abendessen. Fahren wir es aus?“ (Brenner junior)", map = 2, rev = true, sky = "regen", truck = 3, goal = "duell"},
+		{title = "Alter Rekord", text = "„Mit dem alten Holzlaster durch den Canyon. Fahr eine Zeit, auf die du stolz bist. Du wirst ihr noch begegnen.“ (Hilde)", map = 1, rev = true, sky = "abend", truck = 0, goal = "zeit"},
+		{title = "Du gegen dich", text = "Brenner hat bezahlt, die Straße ist frei. Nur einer ist noch vor dir: du selbst.", map = 1, rev = true, sky = "abend", truck = 0, goal = "selbst"}]},
 ]
 
 ## Aus Testfahrten des Autopiloten (tests/aufnahme.gd): je Etappe [3 Sterne, 2 Sterne, Zeitlimit]
 static var targets: Dictionary = {}
+static var record := 0.0   # eigene Bestzeit in REKORD, 0 = noch keine
+
+## Wer die erste Etappe absichtlich verbummelt, hätte es in der zweiten leicht: Nötig sind dort 2 Sterne.
+static func record_ok() -> bool:
+	return record > 0.0 and record <= _t(REKORD)[1]
+
+## Zeit, die es in SELBST zu schlagen gilt. Ohne eigene Fahrt (Gast zu zweit) die 2-Sterne-Zeit.
+static func own() -> float:
+	return record if record_ok() else float(_t(REKORD)[1])
 
 static func load_targets() -> void:
 	var f := FileAccess.open("res://ghosts/ziele.json", FileAccess.READ)
@@ -70,6 +84,8 @@ static func stars(i: int, time: float, cargo: float, drift: float, late := 0.0) 
 	match stage(i).goal:
 		"zeit", "duell":
 			return 3 if time <= t[0] else (2 if time <= t[1] + late else 1)
+		"selbst":
+			return 3 if time <= own() - AHEAD else (2 if time < own() else 1)
 		"ladung":
 			if time > t[2]:
 				return 1
@@ -87,6 +103,8 @@ static func goal_text(i: int) -> String:
 			return "Zeit fahren\n3 Sterne: %s\n2 Sterne: %s" % [Hud.fmt(t[0]), Hud.fmt(t[1])]
 		"duell":
 			return "Duell gegen Brenner\n3 Sterne: %s\n2 Sterne: vor Brenner (%s)" % [Hud.fmt(t[0]), Hud.fmt(t[1])]
+		"selbst":
+			return "%s\n3 Sterne: %s\n2 Sterne: schneller als %s" % ["Gegen deine beste Fahrt aus „Alter Rekord“" if record_ok() else "Noch keine eigene Fahrt, es gilt die Zeit für 2 Sterne aus „Alter Rekord“", Hud.fmt(own() - AHEAD), Hud.fmt(own())]
 		"ladung":
 			return "Heil ankommen: Ladung geht nur bei Unfällen verloren, Limit %s\n3 Sterne: %d %%\n2 Sterne: %d %%" % [Hud.fmt(t[2]), t[0], t[1]]
 		"leer":
@@ -94,4 +112,4 @@ static func goal_text(i: int) -> String:
 	return "Driften\n3 Sterne: %d Punkte\n2 Sterne: %d Punkte" % [t[0], t[1]]
 
 static func goal_name(i: int) -> String:
-	return {"zeit": "Zeit", "duell": "Duell", "ladung": "Ladung", "leer": "Loswerden", "drift": "Drift"}[stage(i).goal]
+	return {"zeit": "Zeit", "duell": "Duell", "ladung": "Ladung", "leer": "Loswerden", "drift": "Drift", "selbst": "Eigene Zeit"}[stage(i).goal]

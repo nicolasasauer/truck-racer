@@ -60,4 +60,37 @@ func run() -> void:
 	g._brief(7); check("Landregen ist nass", "nass und rutschig" in g.hud.brief_l.text)
 	g._begin(7); check("Landregen hat Pfützen", g.track.puddles.size() > 30 and g.track.in_puddle(g.track.puddles[3].origin), "%d" % g.track.puddles.size())
 	g._begin(1); check("Ohne Regen keine", not g.track.in_puddle(g.track.puddles[3].origin) if g.track.puddles.size() else true)
+	# Du gegen dich: Die beste Fahrt aus „Alter Rekord“ ist der Gegner
+	const A := Campaign.REKORD; const B := Campaign.SELBST
+	check("Zwei neue Etappen im letzten Kapitel", Campaign.of(4) == [12, 13, 14, A, B] and Campaign.count() == 18)
+	g.stars.fill(3); g.hud.show_campaign(4, g.stars); await frames(3)
+	check("Erst nach der ersten offen", g.hud.stage_btns[4].disabled and "erst Etappe 4" in g.hud.stage_btns[4].text, g.hud.stage_btns[4].text)
+	RenderingServer.render_loop_enabled = true; await process_frame; await process_frame
+	check("Fünf Etappen passen ins Bild", root.get_visible_rect().encloses(g.hud.panels["campaign"].get_global_rect()), str(g.hud.panels["campaign"].get_global_rect()))
+	RenderingServer.render_loop_enabled = false
+	var lim: Array = Campaign.targets[str(A)]
+	await ride(A, lim[1] + 20.0)
+	check("Verbummelt zählt nicht", Campaign.record > 0.0 and not Campaign.record_ok())
+	await ride(A, lim[1] - 5.0)
+	var best: float = Campaign.record; var n: int = g.best_run.size()
+	check("Gute Fahrt öffnet die zweite", Campaign.record_ok() and absf(best - lim[1] + 5.0) < 0.1, "%.2f s" % best)
+	await ride(A, lim[1] - 2.0)
+	check("Langsamere Fahrt ersetzt sie nicht", Campaign.record == best and g.best_run.size() == n)
+	g._load_run(); check("Übersteht einen Neustart", absf(Campaign.record - best) < 0.01 and g.best_run.size() == n)
+	g.hud.show_campaign(4, g.stars); check("Jetzt offen", not g.hud.stage_btns[4].disabled)
+	g._brief(B); check("Auftrag nennt die eigene Zeit", Hud.fmt(best) in g.hud.brief_goal.text, g.hud.brief_goal.text.replace("\n", " | "))
+	g._args = {"--bot": ""}; g._begin(B)
+	while g.state != 3: await physics_frame
+	await frames(240)
+	check("Fährt als Geist dieselbe Strecke mit", g.foe != null and g.foe.ghost and not g.foe.solid and g.foe.sim.p1.distance_to(g.me.sim.p1) < 1.5, "%.2f m auseinander" % g.foe.sim.p1.distance_to(g.me.sim.p1))
+	check("Sterne gegen sich selbst", Campaign.stars(B, best, 100, 0) == 1 and Campaign.stars(B, best - 0.5, 100, 0) == 2 and Campaign.stars(B, best - 3.01, 100, 0) == 3)
+	g.stars[B] = 0; g._args = {}; g.progress = g.track.length + 1.0; g.t_race = best - 3.5; await frames(3)
+	check("Ergebnis: 3 Sterne und Abstand", g.stars[B] == 3 and "3,5 s schneller als damals" in g.hud.res_l.text, g.hud.res_l.text.replace("\n", " | "))
 	quit(bad)
+## Fährt ein Stück und kommt dann mit der gewünschten Zeit ins Ziel
+func ride(i: int, time: float) -> void:
+	g._args = {"--bot": ""}; g._begin(i)
+	while g.state != 3: await physics_frame
+	await frames(400)
+	g._args = {}; g.progress = g.track.length + 1.0; g.t_race = time
+	await frames(2)
