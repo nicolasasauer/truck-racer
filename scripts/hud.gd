@@ -137,7 +137,7 @@ var _fingers := {}
 var _note_until := 0.0
 
 func _ready() -> void:
-	set_process_input(web)
+	set_process_input(web or not keys)   # am PC bleibt es bei der Tastatur
 	if web:   # Startwert, danach entscheidet die erste echte Eingabe
 		keys = not bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches", true))
 	var th := Theme.new()
@@ -438,18 +438,22 @@ func _build_pad(title: String, e: LineEdit, letters: String, cols: int, type: Ca
 	v.add_child(g)
 	for c in letters:
 		_code_key(g, c, func() -> void: type.call(c))
-	_button(v, "Löschen", func() -> void: e.text = e.text.left(-1))
+	_button(v, "Löschen", func() -> void:
+		e.text = e.text.left(-1)
+		e.caret_column = 99)
 	return pc
 
 func _build_pads() -> void:
 	code_pad = _build_pad("Code antippen", code_edit, Net.LETTERS, 8, func(c: String) -> void:
 		if code_edit.text.length() < 5:
-			code_edit.text += c)
+			code_edit.text += c
+			code_edit.caret_column = 9)
 	_label(code_pad.get_child(0), "I, O, 0 und 1 kommen in Codes nicht vor.", 24, CREAM, false)
 	name_pad = _build_pad("Name antippen", name_edit, "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜß0123456789- ", 9, func(c: String) -> void:
 		var t := name_edit.text
 		if t.length() < Rufname.LONGEST:   # Wortanfänge groß, der Rest klein
-			name_edit.text += c if t == "" or t.right(1) in " -" else c.to_lower())
+			name_edit.text += c if t == "" or t.right(1) in " -" else c.to_lower()
+			name_edit.caret_column = 99)   # falls danach auf einer echten Tastatur weitergetippt wird
 
 func _show_pads() -> void:
 	var touch := web and not keys
@@ -766,6 +770,8 @@ func show_panel(id: String) -> void:
 	if id != "lobby":
 		qr_card.hide()
 	_show_pads()
+	if web and id in ["online", "name"]:   # mit echter Tastatur gleich lostippen
+		(code_edit if id == "online" else name_edit).edit()
 	race.visible = id in ["", "pause", "result"]
 	touch_on = id == ""
 	_show_pad()
@@ -779,11 +785,14 @@ func _show_pad() -> void:
 	shift_box.visible = manual and touch_on and not keys
 
 ## Im Browser lässt sich nicht verlässlich erfragen, ob Handy oder PC (iPads melden sich als
-## Mac). Also zeigt es die Eingabe: Finger = Touch-Knöpfe, Taste = Tastatur.
+## Mac). Also zeigt es die Eingabe: Finger = Touch-Knöpfe, Taste oder Controller = keine.
+## Im Menü gilt das nur im Browser, in der App meldet sich auch die Handytastatur als Taste.
 func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch and e.device != InputEvent.DEVICE_ID_EMULATION:
 		use_keys(false)
-	elif e is InputEventKey and touch_on:
+	elif e is InputEventKey and (touch_on or web) and e.keycode not in [KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_VOLUMEMUTE, KEY_BACK]:
+		use_keys(true)
+	elif touch_on and (e is InputEventJoypadButton or e is InputEventJoypadMotion and absf(e.axis_value) > 0.5 and e.axis in [JOY_AXIS_LEFT_X, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]):
 		use_keys(true)
 
 func use_keys(on: bool) -> void:

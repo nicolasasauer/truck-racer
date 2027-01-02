@@ -52,13 +52,21 @@ func run() -> void:
 	var vorher: String = g.net.names.mine
 	check("Name bereinigt", Rufname.clean("  Förster\n  Fritz🚚 [b]lang lang") == "Förster Frit", Rufname.clean("  Förster\n  Fritz🚚 [b]lang lang"))
 	check("Name ohne lesbare Zeichen ist keiner", Rufname.clean(" \u202e🚚 ") == "")
+	h.set_process_input(true)   # wie am Handy
 	h.web = true; h.keys = false; h.show_name(""); h.show_online(""); await wait(0.1)
 	await tap(find_btn(h.root, "Name eingeben")); await wait(0.05)
 	for z in ["J", "O", "-", "Ä"]: await tap(h.name_pad.find_child("Taste" + z, true, false))
 	check("Name getippt", h.name_edit.text == "Jo-Ä", h.name_edit.text)
 	for p in [h.name_pad, h.panels["name"]]: check("Namenskarte im Bild", root.get_visible_rect().encloses(p.get_global_rect()), str(p.get_global_rect()))
 	check("Namenskarten überlappen nicht", not h.name_pad.get_global_rect().intersects(h.panels["name"].get_global_rect()))
+	# Echte Tastatur am Tablet: schreibt ohne Antippen des Felds hinten weiter, die Tasten im Bild weichen
+	var ev := InputEventKey.new(); ev.keycode = KEY_X; ev.unicode = 120; ev.pressed = true
+	Input.parse_input_event(ev); await wait(0.1)
+	check("Echte Tastatur schreibt weiter, Bildschirmtasten weg", h.name_edit.text == "Jo-Äx" and not h.name_pad.visible, h.name_edit.text)
+	ev = ev.duplicate(); ev.pressed = false; Input.parse_input_event(ev)
+	h.name_edit.text = "Jo-Ä"
 	await tap(find_btn(h.root, "Fertig"))
+	check("Nach Berührung wieder Bildschirmtasten", h.code_pad.visible)
 	check("Name übernommen, zurück bei Online", g.net.names.mine == "Jo-Ä" and h.panels["online"].visible and find_btn(h.root, "Name: Jo-Ä") != null)
 	h.rename.emit(vorher); h.web = false; g._menu(); await wait(0.05)
 	h.keys = false   # Touch-Bedienung testen
@@ -263,7 +271,12 @@ func run() -> void:
 		Input.parse_input_event(e)
 	joy.call(JOY_BUTTON_START); await wait(0.1)
 	check("Controller: Start setzt fort", not g.paused)
+	h.use_keys(false)
+	var laut := InputEventKey.new(); laut.keycode = KEY_VOLUMEUP; laut.pressed = true
+	Input.parse_input_event(laut); await wait(0.05)
+	check("Lautstärketaste lässt Touch-Knöpfe stehen", h.pad.visible)
 	axis.call(JOY_AXIS_LEFT_X, 0.5); axis.call(JOY_AXIS_TRIGGER_RIGHT, 0.6); await wait(0.1)
+	check("Controller blendet Touch-Knöpfe aus", not h.pad.visible)
 	check("Controller: Stick und Gas stufenlos", sm.steer_want > 0.3 and sm.steer_want < 0.6 and g.me.throttle_vis > 0.4 and g.me.throttle_vis < 0.7, "%.2f / %.2f" % [sm.steer_want, g.me.throttle_vis])
 	axis.call(JOY_AXIS_LEFT_X, 0.0); axis.call(JOY_AXIS_TRIGGER_RIGHT, 0.0); axis.call(JOY_AXIS_TRIGGER_LEFT, 1.0); await wait(0.1)
 	check("Controller: Bremse", sm.braking and sm.steer_want == 0.0)
