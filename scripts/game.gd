@@ -439,7 +439,7 @@ func _campaign() -> void:
 	var c := 0
 	for i in Campaign.CHAPTERS.size():
 		hud.stars = stars
-		if hud.unlocked(i) and stars.slice(i * 3, i * 3 + 3).has(0):
+		if hud.unlocked(i) and Campaign.of(i).any(func(k: int) -> bool: return stars[k] == 0):
 			c = i
 			break
 		if hud.unlocked(i):
@@ -448,6 +448,9 @@ func _campaign() -> void:
 
 func _brief(i: int) -> void:
 	i = clampi(i, 0, Campaign.count() - 1)
+	if net.is_host() and i >= net.stages.theirs:
+		hud.camp_info.text = "%s braucht dafür die neueste Version." % _foe("Dein Mitfahrer")
+		return
 	next_stage = i
 	state = S.LOBBY if net.active else S.MENU
 	if net.is_host():
@@ -684,6 +687,7 @@ func _connected() -> void:
 		hud.lobby_l.text = "Tausche Auswahl aus …\nHängt es hier, haben beide verschiedene Versionen."
 		hud.show_lobby(true, net.is_host(), false)
 	net.names.send()
+	net.stages.send()
 	net.send_profile(truck_i, paint_i, map_i, bump_pref)
 
 ## Der Gastgeber bestimmt die Strecke, jeder seinen eigenen LKW.
@@ -782,7 +786,7 @@ func _pause() -> void:
 ## weniger heraus (tests/balance.gd), Abwerfen lohnt sich also nicht. In Ladungsetappen
 ## zählt die Ladung schon selbst, bei Driftetappen ist die Zeit egal.
 func _cargo_fine() -> float:
-	if stage >= 0 and Campaign.stage(stage).goal in ["ladung", "drift"]:
+	if stage >= 0 and Campaign.stage(stage).goal in ["ladung", "leer", "drift"]:
 		return 0.0
 	return (100 - me.load_percent()) * 0.1
 
@@ -1000,7 +1004,7 @@ func _show_result() -> void:
 					_save("kampagne", {"sterne": stars})
 			if n < 3:
 				t += "\n\n" + Campaign.goal_text(stage)
-			elif stage == Campaign.count() - 1:
+			elif stage == Campaign.FINALE:
 				t += "\n\nHilde nickt. Brenner zahlt. Endlich."
 	elif gone:
 		hud.res_t.text = "Im Ziel"

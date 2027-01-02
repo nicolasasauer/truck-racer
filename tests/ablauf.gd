@@ -315,6 +315,17 @@ func run() -> void:
 	g.progress = g.track.length + 1.0; await wait(0.2)
 	await tap(find_btn(h.root, "Weiter"))
 	check("Kapitel 2 mit 4 Sternen offen", h.unlocked(1) and not h.unlocked(2))
+	# Zusatzetappe: eigene Nummer hinter den 15, steht aber im Kapitel Kalter Fisch
+	check("Zusatzetappe in Kapitel 4", Campaign.of(3) == [9, 10, 11, 15] and Campaign.stage(15).goal == "leer" and Campaign.stage(14).title == "Doppelt oder nichts")
+	g.stars.fill(3); h.show_campaign(3, g.stars); await wait(0.1)
+	check("Vier Etappen passen ins Bild", h.stage_btns[3].visible and root.get_visible_rect().encloses(h.panels["campaign"].get_global_rect()), str(h.panels["campaign"].get_global_rect()))
+	await tap(h.stage_btns[3]); check("Auftrag zeigt das Ziel", "loswerden" in h.brief_goal.text)
+	g.stars[15] = 0
+	await tap(find_btn(h.root, "Los geht’s")); await wait(3.3); g.me.lose(g.me.load_left)
+	check("Loswerden ohne Aufschlag", g._cargo_fine() == 0.0)
+	g.progress = g.track.length + 1.0; await wait(0.2)
+	check("3 Sterne für leeren Laster", g.stars[15] == 3, h.res_t.text)
+	h.show_campaign(0, g.stars); check("Andere Kapitel haben drei Etappen", not h.stage_btns[3].visible)
 	g.stars.fill(3)
 	for i in Campaign.count():   # jede Etappe startet fehlerfrei
 		g._begin(i); await wait(3.2); await wait(0.3)

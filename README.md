@@ -18,7 +18,7 @@ LKW-Rennen auf Zeit: 4 LKWs, 3 Strecken, Godot 4.7.1, GDScript, Android, Windows
 | `scripts/truck_sim.gd` | Fahrphysik, alle Stellschrauben oben als Konstanten |
 | `scripts/track.gd` | Gelände, Straße und Deko aus dem Streckeneintrag |
 | `scripts/truck.gd` | LKW-Modell, Klang, Anzeige des Mitspielers |
-| `scripts/campaign.gd` | Kampagne: Texte, Etappen, Sterne (Grenzen in `ghosts/ziele.json`) |
+| `scripts/campaign.gd` | Kampagne: Texte, 16 Etappen, Sterne (Grenzen in `ghosts/ziele.json`) |
 | `scripts/cargo.gd` | herausfliegende Ladung |
 | `scripts/net.gd` | Verbindung über WLAN/Hotspot, automatische Suche |
 | `scripts/web_link.gd` | WebSocket zum Server, sobald ein Browser mitfährt |

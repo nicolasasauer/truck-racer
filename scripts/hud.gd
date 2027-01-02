@@ -515,15 +515,20 @@ func _build_campaign() -> void:
 	chap_text = _label(v, "", 28, CREAM, false)
 	chap_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	chap_text.custom_minimum_size.y = 72
-	for k in 3:
-		var b := _button(v, "", func() -> void: pick_stage.emit(chap * 3 + k))
+	# Oben fest, damit die Pfeile bei vier Etappen nicht verrutschen
+	var pc := panels["campaign"] as PanelContainer
+	pc.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	pc.grow_vertical = Control.GROW_DIRECTION_END
+	pc.offset_top = 24
+	for k in 4:
+		var b := _button(v, "", func() -> void: pick_stage.emit(Campaign.of(chap)[k]))
 		b.name = "Etappe%d" % k
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size.y = 72
 		b.draw.connect(func() -> void:
 			if b.disabled:
 				return
-			var n: int = stars[chap * 3 + k] if stars.size() > chap * 3 + k else 0
+			var n: int = stars[Campaign.of(chap)[k]]
 			for i in 3:
 				var o := Vector2(b.size.x - 130 + i * 46, b.size.y / 2)
 				var p := PackedVector2Array()
@@ -546,8 +551,8 @@ func unlocked(c: int) -> bool:
 	if c == 0:
 		return true
 	var n := 0
-	for k in 3:
-		n += int(stars[(c - 1) * 3 + k])
+	for i in Campaign.of(c - 1):
+		n += int(stars[i])
 	return n >= Campaign.NEED and unlocked(c - 1)
 
 func show_campaign(c: int, st: Array) -> void:
@@ -561,8 +566,12 @@ func show_campaign(c: int, st: Array) -> void:
 	for s in st:
 		sum += int(s)
 	camp_info.text = "%d von %d Sternen" % [sum, st.size() * 3]
-	for k in 3:
-		var i := c * 3 + k
+	var all := Campaign.of(c)
+	for k in 4:
+		stage_btns[k].visible = k < all.size()
+		if k >= all.size():
+			continue
+		var i := all[k]
 		var s: Dictionary = Campaign.stage(i)
 		stage_btns[k].disabled = not open
 		stage_btns[k].text = "%d.  %s   (%s)" % [k + 1, s.title, Campaign.goal_name(i)]

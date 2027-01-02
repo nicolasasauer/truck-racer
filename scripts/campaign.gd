@@ -1,10 +1,14 @@
 class_name Campaign
 extends RefCounted
-## Kampagne: 5 kurze Kapitel mit je 3 Etappen. Jede Etappe hat ein anderes Ziel,
+## Kampagne: 5 kurze Kapitel mit je 3 Etappen, manche mit einer Zusatzetappe. Jede Etappe hat ein anderes Ziel,
 ## damit sich Strecken nicht abnutzen. Texte bleiben kurz und sind freiwillig.
-## goal: zeit | ladung | drift | duell.  t = [3 Sterne, 2 Sterne]; Ankommen gibt immer 1.
+## goal: zeit | ladung | leer (möglichst viel verlieren) | drift | duell.  t = [3 Sterne, 2 Sterne]; Ankommen gibt immer 1.
 ## limit = Zeitlimit für Ladungsetappen, sonst könnte man einfach schleichen.
+## Nummern: Kapitel * 3 + Etappe, ab 15 die Zusatzetappen. Daran hängen gespeicherte Sterne,
+## Aufnahmen und das Spiel zu zweit, also nie umsortieren, Neues nur hinten anhängen.
 
+const EXTRA: Array[int] = [3]   # Kapitel der Zusatzetappen 15, 16 …
+const FINALE := 14
 const NEED := 4   # Sterne im Kapitel, um das nächste zu öffnen
 
 const CHAPTERS: Array[Dictionary] = [
@@ -23,7 +27,8 @@ const CHAPTERS: Array[Dictionary] = [
 	{year = "2005", title = "Kalter Fisch", text = "Hilde übergibt das Steuer an ihre Tochter. Erster Auftrag: frischer Fisch über den Winterpass.", stages = [
 		{title = "Über den Pass", text = "Der Fisch ist fangfrisch. Er soll es bis ins Tal bleiben, und zwar im Laster.", map = 2, rev = false, sky = "klar", truck = 3, goal = "ladung"},
 		{title = "Schneewalzer", text = "Die Straße ist gesperrt. Tarek sagt, dann stört ja niemand.", map = 2, rev = true, sky = "abend", truck = 3, goal = "drift"},
-		{title = "Nachtschicht", text = "Drei Uhr früh, minus vierzehn Grad, Markt öffnet um fünf.", map = 2, rev = false, sky = "nacht", truck = 3, goal = "zeit"}]},
+		{title = "Nachtschicht", text = "Drei Uhr früh, minus vierzehn Grad, Markt öffnet um fünf.", map = 2, rev = false, sky = "nacht", truck = 3, goal = "zeit"},
+		{title = "Fisch von vorgestern", text = "Der Markt hatte zu, und der Fisch riecht. Hilde will davon nichts auf dem Hof sehen. Was unterwegs verschwindet, hat niemand gesehen.", map = 0, rev = true, sky = "abend", truck = 3, goal = "leer"}]},
 	{year = "2026", title = "Familiensache", text = "Jetzt bist du dran. In der Halle steht noch immer der alte Holzlaster, und auf dem Hof parkt jemand namens Brenner junior.", stages = [
 		{title = "Hildes Linie", text = "Hilde sitzt mit Stoppuhr und Kaffee am Rand. Die Uhr hat sie vergessen, sie will Drifts sehen.", map = 0, rev = false, sky = "abend", truck = 0, goal = "drift"},
 		{title = "Mondmilch", text = "Dieselbe Milch wie 1986, derselbe Canyon. Nur diesmal bei Nacht.", map = 1, rev = true, sky = "nacht", truck = 1, goal = "ladung"},
@@ -39,10 +44,22 @@ static func load_targets() -> void:
 		targets = JSON.parse_string(f.get_as_text())
 
 static func count() -> int:
-	return CHAPTERS.size() * 3
+	return CHAPTERS.size() * 3 + EXTRA.size()
+
+## Nummern aller Etappen eines Kapitels
+static func of(c: int) -> Array[int]:
+	var r: Array[int] = [c * 3, c * 3 + 1, c * 3 + 2]
+	for k in EXTRA.size():
+		if EXTRA[k] == c:
+			r.append(CHAPTERS.size() * 3 + k)
+	return r
 
 static func stage(i: int) -> Dictionary:
-	return CHAPTERS[i / 3].stages[i % 3]
+	var n := CHAPTERS.size() * 3
+	if i < n:
+		return CHAPTERS[i / 3].stages[i % 3]
+	var c := EXTRA[i - n]
+	return CHAPTERS[c].stages[of(c).find(i)]
 
 static func _t(i: int) -> Array:
 	return targets.get(str(i), [150.0, 170.0, 200.0])
@@ -56,6 +73,10 @@ static func stars(i: int, time: float, cargo: float, drift: float) -> int:
 			if time > t[2]:
 				return 1
 			return 3 if cargo >= t[0] else (2 if cargo >= t[1] else 1)
+		"leer":
+			if time > t[2]:
+				return 1
+			return 3 if cargo <= t[0] else (2 if cargo <= t[1] else 1)
 	return 3 if drift >= t[0] else (2 if drift >= t[1] else 1)
 
 static func goal_text(i: int) -> String:
@@ -67,7 +88,9 @@ static func goal_text(i: int) -> String:
 			return "Duell gegen Brenner\n3 Sterne: %s\n2 Sterne: vor Brenner (%s)" % [Hud.fmt(t[0]), Hud.fmt(t[1])]
 		"ladung":
 			return "Heil ankommen: Ladung geht nur bei Unfällen verloren, Limit %s\n3 Sterne: %d %%\n2 Sterne: %d %%" % [Hud.fmt(t[2]), t[0], t[1]]
+		"leer":
+			return "Ladung loswerden: Je härter der Aufprall, desto mehr fliegt raus, Limit %s\n3 Sterne: höchstens %d %%\n2 Sterne: höchstens %d %%" % [Hud.fmt(t[2]), t[0], t[1]]
 	return "Driften\n3 Sterne: %d Punkte\n2 Sterne: %d Punkte" % [t[0], t[1]]
 
 static func goal_name(i: int) -> String:
-	return {"zeit": "Zeit", "duell": "Duell", "ladung": "Ladung", "drift": "Drift"}[stage(i).goal]
+	return {"zeit": "Zeit", "duell": "Duell", "ladung": "Ladung", "leer": "Loswerden", "drift": "Drift"}[stage(i).goal]
